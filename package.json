@@ -1,0 +1,24 @@
+{
+  "name": "langchain-ai-ide",
+  "private": true,
+  "packageManager": "pnpm@9",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "pnpm -C apps/server dev & pnpm -C apps/web dev",
+    "build": "pnpm -C apps/server build && pnpm -C apps/web build",
+    "start": "node apps/server/dist/index.js"
+  },
+  "keywords": [],
+  "author": "Anshul Narain",
+  "license": "ISC",
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.46.2",
+    "@typescript-eslint/parser": "^8.46.2",
+    "eslint": "^9.38.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.6.2"
+  }
+}
