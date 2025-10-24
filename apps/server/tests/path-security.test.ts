@@ -1,22 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as path from 'path';
 import { isUnder, resolveSafe } from '../src/routes.js';
-// Copy the functions from index.ts for testing
-// function isUnder(base: string, target: string) {
-//   const rel = path.relative(base, target);
-//   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
-// }
 
-// function resolveSafe(rootAbs: string, maybeRelOrAbs: string) {
-//   const root = path.resolve(rootAbs);
-//   const abs = path.resolve(root, maybeRelOrAbs || '.');
-  
-//   if (!(abs === root || isUnder(root, abs))) {
-//     throw Object.assign(new Error('Path escapes root'), { statusCode: 400 });
-//   }
-  
-//   return { root, abs };
-// }
 
 describe('Path Security Functions', () => {
   describe('isUnder', () => {
