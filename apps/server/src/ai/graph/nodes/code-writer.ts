@@ -1,0 +1,72 @@
+import { chatCompletion } from '../../utils/llm.js';
+import type { AgentStateType, ProposedAction } from '../state.js';
+
+const CODE_WRITER_PROMPT = `You are an expert code assistant helping a developer modify their codebase.
+
+Based on the user's request and the provided code context, generate the necessary file changes, commands, or installations.
+
+For each action you propose, provide:
+1. Clear description of what it does
+2. The actual code/command
+3. Reasoning for why it's needed
+
+Respond with a JSON array of actions:
+[
+  {
+    "type": "write" | "delete" | "exec" | "install",
+    "description": "Brief description",
+    "payload": {
+      // For "write": { "path": "file/path.ts", "content": "full file content" }
+      // For "delete": { "path": "file/path.ts" }
+      // For "exec": { "cmd": "command to run", "cwd": "optional/working/dir" }
+      // For "install": { "packages": ["pkg1", "pkg2"], "dev": true/false, "manager": "pnpm" }
+    },
+    "reasoning": "Why this action is necessary"
+  }
+]
+
+IMPORTANT:
+- For file writes, include the FULL file content, not just snippets
+- Be conservative - only propose necessary changes
+- Prioritize safety and correctness`;
+
+export async function codeWriterNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
+  console.log('[CodeWriter] Generating code changes...');
+
+  const contextSummary = state.contextFiles
+    .map(f => `File: ${f.path}\n${f.content.substring(0, 2000)}...`)
+    .join('\n\n---\n\n');
+
+  const messages = [
+    { role: 'system' as const, content: CODE_WRITER_PROMPT },
+    { role: 'user' as const, content: `User Request: ${state.userMessage}\n\nRelevant Code Context:\n${contextSummary}` },
+  ];
+
+  try {
+    const response = await chatCompletion(messages, 0.7);
+    
+    // Parse JSON array
+    const jsonMatch = response.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) {
+      console.error('[CodeWriter] Failed to parse JSON from response');
+      return {
+        proposedActions: [],
+        error: 'Failed to generate actions',
+      };
+    }
+
+    const actions: ProposedAction[] = JSON.parse(jsonMatch[0]);
+    console.log(`[CodeWriter] Generated ${actions.length} proposed actions`);
+
+    return {
+      proposedActions: actions,
+      shouldWaitForApproval: actions.length > 0,
+    };
+  } catch (error) {
+    console.error('[CodeWriter] Error:', error);
+    return {
+      proposedActions: [],
+      error: 'Failed to generate code',
+    };
+  }
+}

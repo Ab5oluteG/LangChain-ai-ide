@@ -9,7 +9,7 @@ const embeddingRepo = new EmbeddingRepository();
 
 export async function generateEmbedding(text: string): Promise<Float32Array> {
   const response = await openai.embeddings.create({
-    model: 'text-embedding-3-small',
+    model: 'text-embedding-ada-002',
     input: text,
   });
 
@@ -18,7 +18,7 @@ export async function generateEmbedding(text: string): Promise<Float32Array> {
 
 export async function generateEmbeddings(texts: string[]): Promise<Float32Array[]> {
   const response = await openai.embeddings.create({
-    model: 'text-embedding-3-small',
+    model: 'text-embedding-ada-002',
     input: texts,
   });
 
