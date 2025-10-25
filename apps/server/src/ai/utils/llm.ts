@@ -4,45 +4,64 @@ const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-export interface StreamChunk {
-  content: string;
-  done: boolean;
+// Enhanced response type that includes tool calls
+export interface ChatCompletionResponse {
+  content: string | null;
+  toolCalls?: Array<{
+    id: string;
+    type: 'function';
+    function: {
+      name: string;
+      arguments: string; // JSON string
+    };
+  }>;
 }
 
-export async function* streamChatCompletion(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+export async function chatCompletion(
+  messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
+  temperature: number = 0.7,
+  tools?: any[] // OpenAI tool schemas
+): Promise<ChatCompletionResponse> {
+  const params: any = {
+    model: 'gpt-4-turbo-preview',
+    messages,
+    temperature,
+  };
+
+  // Add tools if provided
+  if (tools && tools.length > 0) {
+    params.tools = tools;
+    params.tool_choice = 'auto';
+  }
+
+  const response = await openai.chat.completions.create(params);
+  const message = response.choices[0]?.message;
+
+  return {
+    content: message?.content || null,
+    toolCalls: message?.tool_calls as any, // OpenAI tool calls format
+  };
+}
+
+export async function streamChatCompletion(
+  messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
   temperature: number = 0.7
-): AsyncGenerator<StreamChunk> {
+): Promise<AsyncIterable<string>> {
   const stream = await openai.chat.completions.create({
-    model: 'gpt-4o',
+    model: 'gpt-4-turbo-preview',
     messages,
     temperature,
     stream: true,
   });
 
-  for await (const chunk of stream) {
-    const content = chunk.choices[0]?.delta?.content || '';
-    const done = chunk.choices[0]?.finish_reason !== null;
-    
-    if (content) {
-      yield { content, done: false };
-    }
-    
-    if (done) {
-      yield { content: '', done: true };
+  async function* generate() {
+    for await (const chunk of stream) {
+      const content = chunk.choices[0]?.delta?.content;
+      if (content) {
+        yield content;
+      }
     }
   }
-}
 
-export async function chatCompletion(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  temperature: number = 0.7
-): Promise<string> {
-  const response = await openai.chat.completions.create({
-    model: 'gpt-4o',
-    messages,
-    temperature,
-  });
-
-  return response.choices[0]?.message?.content || '';
+  return generate();
 }

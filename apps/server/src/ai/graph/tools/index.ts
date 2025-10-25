@@ -1,0 +1,74 @@
+import { 
+    listDirectory, 
+    readFile, 
+    globFiles, 
+    fileToolSchemas 
+  } from './file-tools.js';
+  import { 
+    ripgrepSearchTool, 
+    semanticSearchTool, 
+    searchToolSchemas 
+  } from './search-tools.js';
+  import type { ToolResult, ToolCall } from './types.js';
+  
+  // Export all tools
+  export const tools = {
+    list_directory: listDirectory,
+    read_file: readFile,
+    glob_files: globFiles,
+    ripgrep_search: ripgrepSearchTool,
+    semantic_search: semanticSearchTool,
+  };
+  
+  // Export all tool schemas
+  export const allToolSchemas = [
+    ...fileToolSchemas,
+    ...searchToolSchemas,
+  ];
+  
+  // Tool executor
+  export async function executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    rootPath: string
+  ): Promise<ToolResult> {
+    console.log(`[Tool] Executing ${toolName} with args:`, args);
+  
+    try {
+      switch (toolName) {
+        case 'list_directory':
+          return await listDirectory(rootPath, args.targetPath || '.');
+        
+        case 'read_file':
+          return await readFile(rootPath, args.filePath, args.maxLines);
+        
+        case 'glob_files':
+          return await globFiles(rootPath, args.pattern, args.maxResults);
+        
+        case 'ripgrep_search':
+          return await ripgrepSearchTool(rootPath, args.pattern, {
+            ignoreCase: args.ignoreCase,
+            fileType: args.fileType,
+            maxCount: args.maxCount,
+          });
+        
+        case 'semantic_search':
+          return await semanticSearchTool(rootPath, args.query, args.topK);
+        
+        default:
+          return {
+            success: false,
+            error: `Unknown tool: ${toolName}`,
+          };
+      }
+    } catch (error: any) {
+      console.error(`[Tool] Error executing ${toolName}:`, error);
+      return {
+        success: false,
+        error: error.message,
+      };
+    }
+  }
+  
+  export type { ToolResult, ToolCall };
+  export { fileToolSchemas, searchToolSchemas };

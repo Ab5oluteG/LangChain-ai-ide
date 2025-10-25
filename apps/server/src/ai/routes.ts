@@ -32,7 +32,6 @@ app.delete('/api/ai/conversations/:id', async (req, reply) => {
       return reply.code(404).send({ error: 'Conversation not found' });
     }
   
-    // Note: SQLite foreign keys with CASCADE will automatically delete messages and actions
     convRepo.delete(id);
     
     return { success: true };
@@ -64,37 +63,52 @@ app.delete('/api/ai/conversations/:id', async (req, reply) => {
     return { conversations };
   });
 
-  // Send a message (with SSE streaming)
-  app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
+
+// Send a message (with SSE streaming)
+app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as { message: string; openFiles?: string[] };
-
+  
+    console.log('[AI Routes] Received message for conversation:', id);
+    console.log('[AI Routes] Message:', body.message);
+    console.log('[AI Routes] Open files:', body.openFiles);
+  
     const conversation = convRepo.findById(id);
     if (!conversation) {
       return reply.code(404).send({ error: 'Conversation not found' });
     }
-
+  
     if (!body.message) {
       return reply.code(400).send({ error: 'message is required' });
     }
-
+  
+    // Check for OpenAI API key
+    if (!process.env.OPENAI_API_KEY) {
+      return reply.code(500).send({ error: 'OPENAI_API_KEY not configured' });
+    }
+  
     // Save user message
     msgRepo.create(id, 'user', body.message);
     convRepo.touch(id);
-
+  
     // Set up SSE
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
     });
-
-    // Build state
-    const history = msgRepo.findByConversation(id).map(m => ({
+  
+    // Build state - get history BEFORE the current message
+    const allMessages = msgRepo.findByConversation(id);
+    // Exclude the message we just added (it's the last one)
+    const history = allMessages.slice(0, -1).map(m => ({
       role: m.role,
       content: m.content,
     }));
-
+  
+    console.log('[AI Routes] Chat history length:', history.length);
+    console.log('[AI Routes] Root path:', conversation.rootPath);
+  
     const initialState: Partial<AgentStateType> = {
       conversationId: id,
       rootPath: conversation.rootPath,
@@ -107,14 +121,22 @@ app.delete('/api/ai/conversations/:id', async (req, reply) => {
       shouldWaitForApproval: false,
       error: null,
     };
-
+  
     try {
+      console.log('[AI Routes] Invoking graph...');
       // Run the graph
       const graph = createAgentGraph();
       const result = await graph.invoke(initialState);
-
+      
+      console.log('[AI Routes] Graph completed');
+      console.log('[AI Routes] Intent:', result.intent);
+      console.log('[AI Routes] Final response length:', result.finalResponse?.length);
+      console.log('[AI Routes] Proposed actions:', result.proposedActions?.length);
+      console.log('[AI Routes] Errors:', result.error);
+  
       // If there are proposed actions, create pending actions
       if (result.proposedActions && result.proposedActions.length > 0) {
+        console.log('[AI Routes] Creating pending actions...');
         for (const action of result.proposedActions) {
           const pendingAction = actionRepo.create(id, action.type, action.payload);
           
@@ -128,33 +150,47 @@ app.delete('/api/ai/conversations/:id', async (req, reply) => {
           })}\n\n`);
         }
       }
-
-      // Send guardrail issues if any
-      if (result.guardrailIssues && result.guardrailIssues.length > 0) {
+  
+    // Send guardrail issues if any
+    if (result.guardrailIssues && result.guardrailIssues.length > 0) {
         reply.raw.write(`data: ${JSON.stringify({
-          type: 'guardrails',
-          data: result.guardrailIssues
+        type: 'guardrails',
+        data: result.guardrailIssues
         })}\n\n`);
-      }
-
+        
+        // Also add to final response if blocking
+        const hasBlockingIssues = result.guardrailIssues.some(i => i.severity === 'error');
+        if (hasBlockingIssues && !result.finalResponse) {
+        result.finalResponse = `⚠️ Security issues detected. Please review before proceeding.`;
+        }
+    }
+  
       // Stream the final response
       if (result.finalResponse) {
+        console.log('[AI Routes] Streaming response...');
         const words = result.finalResponse.split(' ');
         for (const word of words) {
           reply.raw.write(`data: ${JSON.stringify({ type: 'token', data: word + ' ' })}\n\n`);
-          await new Promise(resolve => setTimeout(resolve, 50)); // Simulate streaming
+          await new Promise(resolve => setTimeout(resolve, 50));
         }
-
+  
         // Save assistant message
         msgRepo.create(id, 'assistant', result.finalResponse);
+      } else {
+        console.warn('[AI Routes] No final response from graph!');
+        reply.raw.write(`data: ${JSON.stringify({ 
+          type: 'error', 
+          data: 'No response generated. Check server logs.' 
+        })}\n\n`);
       }
-
+  
       // Send completion
       reply.raw.write(`data: ${JSON.stringify({ type: 'complete', data: null })}\n\n`);
       reply.raw.end();
-
+  
     } catch (error: any) {
-      console.error('Graph execution error:', error);
+      console.error('[AI Routes] Graph execution error:', error);
+      console.error('[AI Routes] Error stack:', error.stack);
       reply.raw.write(`data: ${JSON.stringify({ type: 'error', data: error.message })}\n\n`);
       reply.raw.end();
     }
@@ -208,53 +244,58 @@ app.delete('/api/ai/conversations/:id', async (req, reply) => {
 
 // Helper to execute approved actions
 async function executeAction(action: any) {
-  const { type, payload } = action;
-
-  // Import the existing routes helpers
-  const { resolveSafe } = await import('../routes.js');
-  const fse = await import('fs-extra');
-  const { execa } = await import('execa');
-
-  // Get conversation to find root path
-  const conversation = convRepo.findById(action.conversationId);
-  if (!conversation) throw new Error('Conversation not found');
-
-  switch (type) {
-    case 'write': {
-      const { abs } = resolveSafe(conversation.rootPath, payload.path);
-      await fse.ensureDir(abs.substring(0, abs.lastIndexOf('/')));
-      await fse.writeFile(abs, payload.content, 'utf-8');
-      return { success: true, path: payload.path };
+    const { type, payload } = action;
+  
+    // Import the existing routes helpers
+    const { resolveSafe } = await import('../routes.js');
+    const { promises: fs } = await import('fs');
+    const path = await import('path');
+    const { execa } = await import('execa');
+  
+    // Get conversation to find root path
+    const conversation = convRepo.findById(action.conversationId);
+    if (!conversation) throw new Error('Conversation not found');
+  
+    switch (type) {
+      case 'write': {
+        const { abs } = resolveSafe(conversation.rootPath, payload.path);
+        
+        // Ensure directory exists
+        const dir = path.dirname(abs);
+        await fs.mkdir(dir, { recursive: true });
+        
+        await fs.writeFile(abs, payload.content, 'utf-8');
+        return { success: true, path: payload.path };
+      }
+  
+      case 'delete': {
+        const { abs } = resolveSafe(conversation.rootPath, payload.path);
+        await fs.rm(abs, { recursive: true, force: true });
+        return { success: true, path: payload.path };
+      }
+  
+      case 'exec': {
+        const { abs: cwd } = resolveSafe(conversation.rootPath, payload.cwd || '.');
+        const result = await execa(payload.cmd, [], {
+          cwd,
+          shell: true,
+          all: true,
+        });
+        return { exitCode: result.exitCode, output: result.all };
+      }
+  
+      case 'install': {
+        const { abs: cwd } = resolveSafe(conversation.rootPath, payload.cwd || '.');
+        const manager = payload.manager || 'pnpm';
+        const args = manager === 'pnpm'
+          ? ['add', ...(payload.dev ? ['-D'] : []), ...payload.packages]
+          : ['install', ...(payload.dev ? ['-D'] : []), ...payload.packages];
+        
+        const result = await execa(manager, args, { cwd, all: true });
+        return { exitCode: result.exitCode, output: result.all };
+      }
+  
+      default:
+        throw new Error(`Unknown action type: ${type}`);
     }
-
-    case 'delete': {
-      const { abs } = resolveSafe(conversation.rootPath, payload.path);
-      await fse.remove(abs);
-      return { success: true, path: payload.path };
-    }
-
-    case 'exec': {
-      const { abs: cwd } = resolveSafe(conversation.rootPath, payload.cwd || '.');
-      const result = await execa(payload.cmd, [], {
-        cwd,
-        shell: true,
-        all: true,
-      });
-      return { exitCode: result.exitCode, output: result.all };
-    }
-
-    case 'install': {
-      const { abs: cwd } = resolveSafe(conversation.rootPath, payload.cwd || '.');
-      const manager = payload.manager || 'pnpm';
-      const args = manager === 'pnpm'
-        ? ['add', ...(payload.dev ? ['-D'] : []), ...payload.packages]
-        : ['install', ...(payload.dev ? ['-D'] : []), ...payload.packages];
-      
-      const result = await execa(manager, args, { cwd, all: true });
-      return { exitCode: result.exitCode, output: result.all };
-    }
-
-    default:
-      throw new Error(`Unknown action type: ${type}`);
   }
-}

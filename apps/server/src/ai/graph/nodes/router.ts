@@ -10,10 +10,18 @@ The assistant can:
 - Run commands and install packages
 
 Analyze the user's message and determine their intent:
-- "code": User wants to write, edit, delete files, or execute commands
-- "question": User is asking a question about their code or wants an explanation
+
+- "question": User is asking a question, wants explanation, exploration, or understanding of code
+  Examples: "What is this repo about?", "Explain how X works", "What does this function do?", "Explore this codebase"
+  
+- "code": User wants to CREATE, MODIFY, DELETE files, or EXECUTE commands/installs
+  Examples: "Add a login page", "Fix the bug in X", "Delete Y file", "Install package Z", "Run tests"
+  
 - "clarification": The request is unclear and needs more information
+  
 - "unknown": Cannot determine intent
+
+**IMPORTANT**: If the user is asking to "explore", "look at", "examine", "describe", "explain", or understand something, choose "question" NOT "code".
 
 Consider the conversation history for context.
 
@@ -24,6 +32,7 @@ Respond with ONLY a JSON object in this format:
   "needsClarification": boolean,
   "clarificationQuestion": "Question to ask user (only if needsClarification is true)"
 }`;
+
 export async function routerNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
   console.log('[Router] Analyzing user intent...');
 
@@ -34,10 +43,9 @@ export async function routerNode(state: AgentStateType): Promise<Partial<AgentSt
   ];
 
   try {
-    const response = await chatCompletion(messages, 0.3); // Low temperature for consistent routing
-    
-    // Parse JSON response
-    const jsonMatch = response.match(/\{[\s\S]*\}/);
+    const response = await chatCompletion(messages, 0.7);
+    const content = response.content || '';
+    const jsonMatch = content.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       console.error('[Router] Failed to parse JSON from response:', response);
       return {

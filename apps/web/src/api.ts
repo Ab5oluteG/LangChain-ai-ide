@@ -1,5 +1,5 @@
 import ky from 'ky';
-import type { Conversation, Message, PendingAction, StreamEvent } from '../../../packages/shared/src/index.js';
+import type { Conversation, Message, PendingAction } from '../../../packages/shared/src/index.js';
 
 export const api = ky.create({ prefixUrl: '/api' });
 
@@ -96,7 +96,7 @@ export const aiApi = {
       throw new Error(message || 'Failed to create conversation');
     }
   },
-  
+
   deleteConversation: async (id: string) => {
     try {
       return await api.delete(`ai/conversations/${id}`)

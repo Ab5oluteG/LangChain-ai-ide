@@ -39,42 +39,73 @@ IMPORTANT:
 - Prioritize safety and correctness`;
 
 export async function codeWriterNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
-  console.log('[CodeWriter] Generating code changes...');
+console.log('[CodeWriter] Generating code changes...');
 
-  const contextSummary = state.contextFiles
+// Check if we have any context
+if (!state.contextFiles || state.contextFiles.length === 0) {
+    console.warn('[CodeWriter] No context files available, cannot generate code');
+    return {
+    proposedActions: [],
+    finalResponse: "I don't have enough context about your codebase to generate code. Could you open some relevant files or be more specific about what you'd like me to create?",
+    shouldWaitForApproval: false,
+    };
+}
+
+const contextSummary = state.contextFiles
     .map(f => `File: ${f.path}\n${f.content.substring(0, 2000)}...`)
     .join('\n\n---\n\n');
 
-  const messages = [
+const messages = [
     { role: 'system' as const, content: CODE_WRITER_PROMPT },
     { role: 'user' as const, content: `User Request: ${state.userMessage}\n\nRelevant Code Context:\n${contextSummary}` },
-  ];
+];
 
-  try {
+try {
+    //const response = await chatCompletion(messages, 0.7);
     const response = await chatCompletion(messages, 0.7);
-    
+    const content = response.content || '';
+    //console.log('[CodeWriter] Raw response:', response.substring(0, 200));
+    console.log('[CodeWriter] Raw response:', content.substring(0, 200));
     // Parse JSON array
-    const jsonMatch = response.match(/\[[\s\S]*\]/);
+    //const jsonMatch = response.match(/\[[\s\S]*\]/);
+    const jsonMatch = content.match(/\[[\s\S]*\]/);
     if (!jsonMatch) {
-      console.error('[CodeWriter] Failed to parse JSON from response');
-      return {
+    console.error('[CodeWriter] Failed to parse JSON from response');
+    console.error('[CodeWriter] Response was:', response);
+    
+    if (content.length > 500) {
+        return {
+        proposedActions: [],
+        finalResponse: content,
+        shouldWaitForApproval: false,
+        };
+    }
+    
+    return {
         proposedActions: [],
         error: 'Failed to generate actions',
-      };
+        finalResponse: "I had trouble generating specific actions. Could you rephrase your request?",
+    };
     }
 
     const actions: ProposedAction[] = JSON.parse(jsonMatch[0]);
     console.log(`[CodeWriter] Generated ${actions.length} proposed actions`);
 
     return {
-      proposedActions: actions,
-      shouldWaitForApproval: actions.length > 0,
+        // proposedActions: actions,
+        // shouldWaitForApproval: actions.length > 0,
+        proposedActions: actions,
+        shouldWaitForApproval: actions.length > 0,
+        finalResponse: `I've prepared ${actions.length} action(s) to ${
+            actions.map(a => a.description).join(', ')
+        }. Please review and approve them.`,
     };
-  } catch (error) {
+} catch (error) {
     console.error('[CodeWriter] Error:', error);
     return {
-      proposedActions: [],
-      error: 'Failed to generate code',
+    proposedActions: [],
+    error: 'Failed to generate code',
+    finalResponse: "I encountered an error while trying to generate code. Please try again.",
     };
-  }
+}
 }

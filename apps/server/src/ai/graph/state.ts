@@ -1,4 +1,5 @@
 import { Annotation } from '@langchain/langgraph';
+import type { ToolCall } from './tools/index.js';
 
 export interface FileContext {
   path: string;
@@ -39,10 +40,12 @@ export const AgentState = Annotation.Root({
   needsClarification: Annotation<boolean>,
   clarificationQuestion: Annotation<string | null>,
   
-  // Context gathering
+  // Context gathering - NEW FIELDS
   openFiles: Annotation<string[]>, // Paths to files currently open in IDE
   searchResults: Annotation<SearchResult[]>,
   contextFiles: Annotation<FileContext[]>,
+  toolCallHistory: Annotation<ToolCall[]>,
+  iterationCount: Annotation<number>,
   
   // Code generation
   proposedActions: Annotation<ProposedAction[]>,

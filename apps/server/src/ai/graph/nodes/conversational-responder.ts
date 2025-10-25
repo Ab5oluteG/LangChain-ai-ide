@@ -3,34 +3,58 @@ import type { AgentStateType } from '../state.js';
 
 const CONVERSATIONAL_PROMPT = `You are a helpful AI assistant integrated into a code IDE with FULL ACCESS to the user's codebase.
 
-You can see and analyze:
-- All files in the project (provided in the context below)
-- File contents and code structure
-- Open files the user is currently editing
+You just gathered context about the user's project using various tools (file exploration, code search, etc.).
 
-The user has asked a question about their code. Answer clearly and concisely using the code context provided.
+The context below shows what was discovered. Use this information to answer the user's question clearly and specifically.
 
-Reference specific files, functions, and code when answering. Be technical and specific.`;
+**Important**: 
+- Reference specific files, functions, and code when relevant
+- Mention what tools were used to find information if it adds clarity
+- Be technical and specific
+- If the context doesn't fully answer the question, say so`;
 
 export async function conversationalResponderNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
   console.log('[ConversationalResponder] Generating response...');
 
-  const contextSummary = state.contextFiles.length > 0
-    ? `\n\nRelevant code context:\n${state.contextFiles.map(f => `${f.path}:\n${f.content.substring(0, 500)}...`).join('\n\n')}`
+  // Build a summary of what tools were called
+  const toolSummary = state.toolCallHistory && state.toolCallHistory.length > 0
+    ? `\n\nTools used to gather context:\n${state.toolCallHistory
+        .map(tc => `- ${tc.toolName}(${JSON.stringify(tc.arguments)}): ${tc.result.success ? '✓' : '✗'}`)
+        .join('\n')}`
+    : '';
+
+  // Build context from gathered files
+  const contextSummary = state.contextFiles && state.contextFiles.length > 0
+    ? `\n\nGathered context (${state.contextFiles.length} files):\n${state.contextFiles
+        .map(f => `\n--- ${f.path} ---\n${f.content.substring(0, 1000)}${f.content.length > 1000 ? '...' : ''}`)
+        .join('\n')}`
+    : '\n\nNo specific file context gathered.';
+
+  // Build search results summary
+  const searchSummary = state.searchResults && state.searchResults.length > 0
+    ? `\n\nSearch results (${state.searchResults.length} matches):\n${state.searchResults
+        .slice(0, 10) // Limit to top 10
+        .map(r => `- ${r.filePath}: ${r.content.substring(0, 100)}...`)
+        .join('\n')}`
     : '';
 
   const messages = [
     { role: 'system' as const, content: CONVERSATIONAL_PROMPT },
     ...state.chatHistory.slice(-6), // Recent history
-    { role: 'user' as const, content: state.userMessage + contextSummary },
+    { 
+      role: 'user' as const, 
+      content: `User question: "${state.userMessage}"${toolSummary}${contextSummary}${searchSummary}\n\nProvide a clear, helpful answer based on the context gathered.`
+    },
   ];
 
   try {
     const response = await chatCompletion(messages, 0.7);
+    const content = response.content || '';
     console.log('[ConversationalResponder] Response generated');
 
     return {
-      finalResponse: response,
+      //finalResponse: response,
+      finalResponse: content,
       shouldWaitForApproval: false,
     };
   } catch (error) {

@@ -491,7 +491,11 @@ export default function App() {
             </div>
           </ResizablePanel>
           {/* AI Panel */}
-          <AiPanel root={root} openFiles={openFiles.map(f => f.path)} />
+          <AiPanel 
+            root={root} 
+            openFiles={openFiles.map(f => f.path)}
+            onActionExecuted={refreshTree}  // Add this line
+          />
         </ResizablePanel>
       </ResizablePanel>
     </div>
