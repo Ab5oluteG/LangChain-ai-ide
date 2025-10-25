@@ -1,4 +1,5 @@
 import ky from 'ky';
+import type { Conversation, Message, PendingAction, StreamEvent } from '../../../packages/shared/src/index.js';
 
 export const api = ky.create({ prefixUrl: '/api' });
 
@@ -80,6 +81,95 @@ export const execApi = {
     } catch (err: any) {
       const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
       throw new Error(message || `Failed to run command: ${err.message}`);
+    }
+  },
+};
+
+// AI API
+export const aiApi = {
+  createConversation: async (rootPath: string, title?: string) => {
+    try {
+      return await api.post('ai/conversations', { json: { rootPath, title } })
+        .json<{ conversation: Conversation }>();
+    } catch (err: any) {
+      const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
+      throw new Error(message || 'Failed to create conversation');
+    }
+  },
+  
+  deleteConversation: async (id: string) => {
+    try {
+      return await api.delete(`ai/conversations/${id}`)
+        .json<{ success: boolean }>();
+    } catch (err: any) {
+      const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
+      throw new Error(message || 'Failed to delete conversation');
+    }
+  },
+
+  getConversation: async (id: string) => {
+    try {
+      return await api.get(`ai/conversations/${id}`)
+        .json<{ conversation: Conversation; messages: Message[] }>();
+    } catch (err: any) {
+      const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
+      throw new Error(message || 'Failed to get conversation');
+    }
+  },
+
+  listConversations: async (rootPath: string) => {
+    try {
+      return await api.get('ai/conversations', { searchParams: { rootPath } })
+        .json<{ conversations: Conversation[] }>();
+    } catch (err: any) {
+      const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
+      throw new Error(message || 'Failed to list conversations');
+    }
+  },
+
+  sendMessage: (conversationId: string, message: string, openFiles: string[] = []): EventSource => {
+    const url = new URL(`/api/ai/conversations/${conversationId}/messages`, window.location.origin);
+    
+    // Create a custom EventSource-like interface using fetch
+    const eventSource = new EventSource(url.toString());
+    
+    // Actually send the message via POST
+    fetch(url.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, openFiles }),
+    }).catch(console.error);
+
+    return eventSource;
+  },
+
+  getPendingActions: async (conversationId: string) => {
+    try {
+      return await api.get(`ai/conversations/${conversationId}/pending-actions`)
+        .json<{ actions: PendingAction[] }>();
+    } catch (err: any) {
+      const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
+      throw new Error(message || 'Failed to get pending actions');
+    }
+  },
+
+  approveAction: async (actionId: string) => {
+    try {
+      return await api.post(`ai/actions/${actionId}/approve`)
+        .json<{ success: boolean; result: any }>();
+    } catch (err: any) {
+      const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
+      throw new Error(message || 'Failed to approve action');
+    }
+  },
+
+  rejectAction: async (actionId: string, reason?: string) => {
+    try {
+      return await api.post(`ai/actions/${actionId}/reject`, { json: { reason } })
+        .json<{ success: boolean }>();
+    } catch (err: any) {
+      const message = await err.response?.json().then((r: any) => r.error).catch(() => null);
+      throw new Error(message || 'Failed to reject action');
     }
   },
 };

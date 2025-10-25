@@ -4,6 +4,7 @@ import TerminalView from './terminal';
 import CodeEditor from './components/CodeEditor';
 import FileTree from './components/FileTree.tsx';
 import ResizablePanel from './components/ResizablePanel';
+import AiPanel from './components/ai/AiPanel';
 
 const RECENT_KEY = 'ide_recent_roots';
 
@@ -342,150 +343,155 @@ export default function App() {
             )}
           </div>
         </div>
-
-        {/* Right Side - Editor and Terminal */}
-        <ResizablePanel direction="vertical" initialSize={500} minSize={200} maxSizeOffset={200}>
-          {/* Editor */}
-          <div style={{ 
-            display: 'flex', 
-            flexDirection: 'column', 
-            height: '100%',
-            backgroundColor: '#1e1e1e',
-            overflow: 'hidden'
-          }}>
-            {/* Tab Bar */}
-            <div style={{
-              display: 'flex',
-              backgroundColor: '#2d2d30',
-              borderBottom: '1px solid #3e3e42',
-              overflow: 'auto',
-              flexShrink: 0
+        {/* Middle & Right - Editor/Terminal + AI Panel */}
+        <ResizablePanel direction="horizontal" initialSize={600} minSize={400} maxSizeOffset={300}>
+          
+          {/* Right Side - Editor and Terminal */}
+          <ResizablePanel direction="vertical" initialSize={500} minSize={200} maxSizeOffset={200}>
+            {/* Editor */}
+            <div style={{ 
+              display: 'flex', 
+              flexDirection: 'column', 
+              height: '100%',
+              backgroundColor: '#1e1e1e',
+              overflow: 'hidden'
             }}>
-              {openFiles.map(file => (
-                <div
-                  key={file.path}
-                  onClick={() => setActiveFilePath(file.path)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '8px 12px',
-                    backgroundColor: activeFilePath === file.path ? '#1e1e1e' : 'transparent',
-                    borderRight: '1px solid #3e3e42',
-                    cursor: 'pointer',
-                    minWidth: 0,
-                    maxWidth: 200
-                  }}
-                >
+              {/* Tab Bar */}
+              <div style={{
+                display: 'flex',
+                backgroundColor: '#2d2d30',
+                borderBottom: '1px solid #3e3e42',
+                overflow: 'auto',
+                flexShrink: 0
+              }}>
+                {openFiles.map(file => (
+                  <div
+                    key={file.path}
+                    onClick={() => setActiveFilePath(file.path)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '8px 12px',
+                      backgroundColor: activeFilePath === file.path ? '#1e1e1e' : 'transparent',
+                      borderRight: '1px solid #3e3e42',
+                      cursor: 'pointer',
+                      minWidth: 0,
+                      maxWidth: 200
+                    }}
+                  >
+                    <span style={{
+                      fontSize: 13,
+                      color: activeFilePath === file.path ? '#ffffff' : '#cccccc',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      flex: 1
+                    }}>
+                      {file.isDirty && '• '}
+                      {file.path.split('/').pop()}
+                    </span>
+                    <button
+                      onClick={(e) => closeFile(file.path, e)}
+                      style={{
+                        border: 'none',
+                        background: 'none',
+                        color: '#cccccc',
+                        cursor: 'pointer',
+                        padding: 2,
+                        fontSize: 16,
+                        lineHeight: 1,
+                        opacity: 0.6
+                      }}
+                      onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+                      onMouseLeave={(e) => e.currentTarget.style.opacity = '0.6'}
+                      title="Close"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Editor Header with hint */}
+              {activeFile && (
+                <div style={{ 
+                  padding: '6px 12px', 
+                  borderBottom: '1px solid #3e3e42',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexShrink: 0,
+                  backgroundColor: '#2d2d30'
+                }}>
                   <span style={{
-                    fontSize: 13,
-                    color: activeFilePath === file.path ? '#ffffff' : '#cccccc',
+                    fontSize: 11,
+                    color: '#8c8c8c',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
                     flex: 1
                   }}>
-                    {file.isDirty && '• '}
-                    {file.path.split('/').pop()}
+                    {activeFile.path}
                   </span>
-                  <button
-                    onClick={(e) => closeFile(file.path, e)}
-                    style={{
-                      border: 'none',
-                      background: 'none',
-                      color: '#cccccc',
-                      cursor: 'pointer',
-                      padding: 2,
-                      fontSize: 16,
-                      lineHeight: 1,
-                      opacity: 0.6
-                    }}
-                    onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-                    onMouseLeave={(e) => e.currentTarget.style.opacity = '0.6'}
-                    title="Close"
-                  >
-                    ×
-                  </button>
+                  <span style={{
+                    fontSize: 11,
+                    color: '#8c8c8c',
+                    marginLeft: 'auto',
+                    flexShrink: 0
+                  }}>
+                    {activeFile.isDirty ? '• Unsaved • ' : ''}⌘S to save
+                  </span>
                 </div>
-              ))}
+              )}
+
+              {/* Editor Content */}
+              <div style={{ flex: 1, overflow: 'hidden' }}>
+                {activeFile ? (
+                  <CodeEditor
+                    path={activeFile.path}
+                    value={activeFile.currentContent}
+                    onChange={updateFileContent}
+                    onSave={save}
+                  />
+                ) : (
+                  <div style={{
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#8c8c8c',
+                    fontSize: 14
+                  }}>
+                    Select a file to edit
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Editor Header with hint */}
-            {activeFile && (
+            {/* Terminal */}
+            <div style={{ 
+              display: 'flex', 
+              flexDirection: 'column', 
+              height: '100%',
+              backgroundColor: '#1e1e1e',
+              overflow: 'hidden'
+            }}>
               <div style={{ 
-                padding: '6px 12px', 
+                padding: '8px 12px', 
                 borderBottom: '1px solid #3e3e42',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
                 flexShrink: 0,
                 backgroundColor: '#2d2d30'
               }}>
-                <span style={{
-                  fontSize: 11,
-                  color: '#8c8c8c',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  flex: 1
-                }}>
-                  {activeFile.path}
-                </span>
-                <span style={{
-                  fontSize: 11,
-                  color: '#8c8c8c',
-                  marginLeft: 'auto',
-                  flexShrink: 0
-                }}>
-                  {activeFile.isDirty ? '• Unsaved • ' : ''}⌘S to save
-                </span>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#cccccc' }}>Terminal</span>
               </div>
-            )}
-
-            {/* Editor Content */}
-            <div style={{ flex: 1, overflow: 'hidden' }}>
-              {activeFile ? (
-                <CodeEditor
-                  path={activeFile.path}
-                  value={activeFile.currentContent}
-                  onChange={updateFileContent}
-                  onSave={save}
-                />
-              ) : (
-                <div style={{
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#8c8c8c',
-                  fontSize: 14
-                }}>
-                  Select a file to edit
-                </div>
-              )}
+              <div style={{ flex: 1, overflow: 'hidden' }}>
+                <TerminalView root={root} />
+              </div>
             </div>
-          </div>
-
-          {/* Terminal */}
-          <div style={{ 
-            display: 'flex', 
-            flexDirection: 'column', 
-            height: '100%',
-            backgroundColor: '#1e1e1e',
-            overflow: 'hidden'
-          }}>
-            <div style={{ 
-              padding: '8px 12px', 
-              borderBottom: '1px solid #3e3e42',
-              flexShrink: 0,
-              backgroundColor: '#2d2d30'
-            }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#cccccc' }}>Terminal</span>
-            </div>
-            <div style={{ flex: 1, overflow: 'hidden' }}>
-              <TerminalView root={root} />
-            </div>
-          </div>
+          </ResizablePanel>
+          {/* AI Panel */}
+          <AiPanel root={root} openFiles={openFiles.map(f => f.path)} />
         </ResizablePanel>
       </ResizablePanel>
     </div>
