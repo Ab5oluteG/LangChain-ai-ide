@@ -1,9 +1,17 @@
 import { chatCompletion } from '../../utils/llm.js';
 import type { AgentStateType, ProposedAction } from '../state.js';
 
-const CODE_WRITER_PROMPT = `You are an expert code assistant helping a developer modify their codebase.
+const CODE_WRITER_PROMPT = `You are an expert code assistant with FULL ACCESS to the user's codebase.
 
-Based on the user's request and the provided code context, generate the necessary file changes, commands, or installations.
+You can:
+- Read and analyze all files in their project
+- See the current code structure
+- Generate new code or modify existing files
+- Run commands and install packages
+
+Based on the user's request and the provided code context, generate the necessary actions.
+
+IMPORTANT: The code context below shows you the actual files from their project. Use this information to make informed decisions.
 
 For each action you propose, provide:
 1. Clear description of what it does

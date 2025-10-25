@@ -51,6 +51,12 @@ export class ConversationRepository {
     return { id, rootPath, title, createdAt: now, updatedAt: now };
   }
 
+  delete(id: string) {
+    this.db.prepare(`
+      DELETE FROM conversations WHERE id = ?
+    `).run(id);
+  }
+
   findById(id: string): Conversation | null {
     const row = this.db.prepare(`
       SELECT id, root_path as rootPath, title, created_at as createdAt, updated_at as updatedAt

@@ -1,7 +1,13 @@
 import { chatCompletion } from '../../utils/llm.js';
 import type { AgentStateType } from '../state.js';
 
-const ROUTER_PROMPT = `You are a routing agent that analyzes user requests for a code IDE assistant.
+const ROUTER_PROMPT = `You are a routing agent for an AI code assistant that has FULL ACCESS to the user's codebase.
+
+The assistant can:
+- Read and analyze all files in the project
+- Answer questions about the code
+- Write, edit, and delete files
+- Run commands and install packages
 
 Analyze the user's message and determine their intent:
 - "code": User wants to write, edit, delete files, or execute commands
@@ -18,7 +24,6 @@ Respond with ONLY a JSON object in this format:
   "needsClarification": boolean,
   "clarificationQuestion": "Question to ask user (only if needsClarification is true)"
 }`;
-
 export async function routerNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
   console.log('[Router] Analyzing user intent...');
 

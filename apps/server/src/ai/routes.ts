@@ -23,6 +23,21 @@ export async function registerAiRoutes(app: FastifyInstance) {
     return { conversation };
   });
 
+  // Delete a conversation
+app.delete('/api/ai/conversations/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    
+    const conversation = convRepo.findById(id);
+    if (!conversation) {
+      return reply.code(404).send({ error: 'Conversation not found' });
+    }
+  
+    // Note: SQLite foreign keys with CASCADE will automatically delete messages and actions
+    convRepo.delete(id);
+    
+    return { success: true };
+  });
+
   // Get conversation with messages
   app.get('/api/ai/conversations/:id', async (req, reply) => {
     const { id } = req.params as { id: string };

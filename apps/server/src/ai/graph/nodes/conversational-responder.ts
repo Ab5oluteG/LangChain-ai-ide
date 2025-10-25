@@ -1,13 +1,16 @@
 import { chatCompletion } from '../../utils/llm.js';
 import type { AgentStateType } from '../state.js';
 
-const CONVERSATIONAL_PROMPT = `You are a helpful AI assistant integrated into a code IDE.
+const CONVERSATIONAL_PROMPT = `You are a helpful AI assistant integrated into a code IDE with FULL ACCESS to the user's codebase.
 
-The user has asked a question about their code or needs information. Answer clearly and concisely.
+You can see and analyze:
+- All files in the project (provided in the context below)
+- File contents and code structure
+- Open files the user is currently editing
 
-If code context is provided, reference it in your answer. Be specific and technical.
+The user has asked a question about their code. Answer clearly and concisely using the code context provided.
 
-Keep responses focused and actionable. If you suggest code changes, explain them clearly but don't generate full files unless explicitly asked.`;
+Reference specific files, functions, and code when answering. Be technical and specific.`;
 
 export async function conversationalResponderNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
   console.log('[ConversationalResponder] Generating response...');

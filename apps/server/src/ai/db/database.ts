@@ -1,7 +1,14 @@
 import Database from 'better-sqlite3';
-import * as fs from 'fs-extra';
+import { readFileSync, mkdirSync } from 'fs';
+import { existsSync } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { fileURLToPath } from 'url';
+import { dirname } from 'path';
+
+// ES module equivalent of __dirname
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 const DB_DIR = path.join(os.homedir(), '.langchain-ai-ide');
 const DB_PATH = path.join(DB_DIR, 'app.db');
@@ -12,7 +19,9 @@ export function getDatabase(): Database.Database {
   if (db) return db;
 
   // Ensure directory exists
-  fs.ensureDirSync(DB_DIR);
+  if (!existsSync(DB_DIR)) {
+    mkdirSync(DB_DIR, { recursive: true });
+  }
 
   // Open database
   db = new Database(DB_PATH);
@@ -27,7 +36,7 @@ export function getDatabase(): Database.Database {
 
 function migrate(db: Database.Database) {
   const schemaPath = path.join(__dirname, 'schema.sql');
-  const schema = fs.readFileSync(schemaPath, 'utf-8');
+  const schema = readFileSync(schemaPath, 'utf-8');
   
   // Split by semicolon and execute each statement
   const statements = schema
