@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { ConversationRepository, MessageRepository, PendingActionRepository } from './db/repositories.js';
 import { createAgentGraph } from './graph/graph.js';
 import type { AgentStateType } from './graph/state.js';
+import path from 'path';
 
 const convRepo = new ConversationRepository();
 const msgRepo = new MessageRepository();
@@ -15,6 +16,8 @@ export async function registerAiRoutes(app: FastifyInstance) {
     if (!body.rootPath) {
       return reply.code(400).send({ error: 'rootPath is required' });
     }
+
+    const absolutePath = path.resolve(body.rootPath);
 
     const title = body.title || 'New Conversation';
     const conversation = convRepo.create(body.rootPath, title);
@@ -179,7 +182,10 @@ export async function registerAiRoutes(app: FastifyInstance) {
             const action = actionRepo.create(
               id, 
               'write',
-              approval.toolArgs
+              {
+                ...approval.toolArgs,
+                _toolName: approval.toolName  // Store toolName in payload with _ prefix
+              }
             );
           reply.raw.write(`data: ${JSON.stringify({
             type: 'action',
@@ -280,28 +286,76 @@ export async function registerAiRoutes(app: FastifyInstance) {
     try {
       const { executeTool } = await import('./graph/tools/index.js');
       
-      // Determine which tool to use based on payload
-      let toolName: string;
-      if (action.payload.oldString !== undefined) {
-        toolName = 'edit_file';
-      } else if (action.payload.content !== undefined) {
-        toolName = 'write_file';
-      } else {
-        throw new Error('Unknown payload format');
+      // Extract toolName from payload (if stored) or detect from payload structure
+      let toolName = action.payload._toolName;
+      
+      if (!toolName) {
+        // Fallback detection for backward compatibility
+        if (action.payload.oldString !== undefined) {
+          toolName = 'edit_file';
+        } else if (action.payload.content !== undefined) {
+          toolName = 'write_file';
+        } else if (action.payload.packageManager !== undefined) {
+          toolName = 'install_dependencies';
+        } else if (action.payload.command !== undefined) {
+          toolName = 'execute_command';
+        } else if (action.payload.filePath !== undefined) {
+          // Must be delete_file if only filePath is present
+          toolName = 'delete_file';
+        } else {
+          throw new Error('Unknown payload format');
+        }
       }
       
+      // Remove _toolName from args before executing
+      const { _toolName, ...toolArgs } = action.payload;
+      
       console.log('[Action Approve] Executing tool:', toolName);
-      console.log('[Action Approve] Tool args:', action.payload);
+      console.log('[Action Approve] Tool args:', toolArgs);
       
-      const result = await executeTool(toolName, action.payload, conversation.rootPath);
-      
+
+      const result = await executeTool(toolName, toolArgs, conversation.rootPath);
+
       console.log('[Action Approve] Tool result:', result);
-      
+
       if (!result.success) {
         throw new Error(result.error || 'Tool execution failed');
       }
-      
+
       actionRepo.updateStatus(id, 'approved', result);
+
+      // Add the tool result to conversation messages for visibility
+      let resultMessage = '';
+
+      if (toolName === 'execute_command') {
+        resultMessage = `**Command executed:** \`${toolArgs.command}\`\n`;
+        resultMessage += `**Working Directory:** \`${result.data?.workingDirectory || conversation.rootPath}\`\n\n`;
+        if (result.data?.stdout) {
+          resultMessage += `**Output:**\n\`\`\`\n${result.data.stdout}\n\`\`\``;
+        }
+        if (result.data?.stderr) {
+          resultMessage += `\n\n**Warnings/Errors:**\n\`\`\`\n${result.data.stderr}\n\`\`\``;
+        }
+      } else if (toolName === 'install_dependencies') {
+        const pkgs = toolArgs.packages?.join(', ') || 'all dependencies';
+        resultMessage = `**Installed (${toolArgs.packageManager}):** ${pkgs}\n\n`;
+        if (result.data?.output) {
+          resultMessage += `**Output:**\n\`\`\`\n${result.data.output.substring(0, 500)}${result.data.output.length > 500 ? '...' : ''}\n\`\`\``;
+        }
+      } else if (toolName === 'delete_file') {
+        resultMessage = `**Deleted:** ${toolArgs.filePath} (${result.data?.type})`;
+      } else if (toolName === 'write_file') {
+        resultMessage = `**File written:** ${toolArgs.filePath} (${result.data?.size} bytes)`;
+      } else if (toolName === 'edit_file') {
+        resultMessage = `**File edited:** ${toolArgs.filePath} (${result.data?.replacements} replacement(s))`;
+      }
+
+      // Save the result as an assistant message
+      if (resultMessage) {
+        msgRepo.create(action.conversationId, 'assistant', resultMessage);
+        convRepo.touch(action.conversationId);
+      }
+
       return { success: true, result };
     } catch (error: any) {
       console.error('[Action Approve] Error executing action:', error);

@@ -222,25 +222,20 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
     }
   };
 
-  // const handleActionApproved = async () => {
-  //   if (conversation) {
-  //     const { actions } = await aiApi.getPendingActions(conversation.id);
-  //     setPendingActions(actions);
-  //     onActionExecuted?.();
-  //   }
-  // };
-
-  // const handleActionRejected = async () => {
-  //   if (conversation) {
-  //     const { actions } = await aiApi.getPendingActions(conversation.id);
-  //     setPendingActions(actions);
-  //   }
-  // };
   const handleActionApproved = async (actionId: string) => {
     // Update the action status in state instead of refetching
     setPendingActions(prev => 
       prev.map(a => a.id === actionId ? { ...a, status: 'approved' as const } : a)
     );
+    // Refetch messages to show the tool result
+  if (conversation) {
+      try {
+        const { messages: msgs } = await aiApi.getConversation(conversation.id);
+        setMessages(msgs);
+      } catch (err) {
+        console.error('Failed to refresh messages after approval:', err);
+      }
+    }
     onActionExecuted?.();
   };
   
@@ -412,30 +407,6 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
           </div>
         )}
 
-        {/* {messages.map(msg => (
-          <ChatMessage key={msg.id} message={msg} />
-        ))} */}
-        
-        {/* {(() => {
-        const pending = pendingActions.filter(a => a.status === 'pending');
-        console.log('[AiPanel] Pending actions to render:', pending.length, pendingActions);
-        return pending.map(action => (
-            <ActionApproval
-              key={action.id}
-              action={action}
-              onApproved={handleActionApproved}
-              onRejected={handleActionRejected}
-            />
-          ));
-        })()} */}
-        {/* {pendingActions.map(action => (
-          <ActionApproval
-            key={action.id}
-            action={action}
-            onApproved={() => handleActionApproved(action.id)}
-            onRejected={() => handleActionRejected(action.id)}
-          />
-        ))} */}
         {/* Interleave messages and actions by creation time */}
         {(() => {
           // Create a merged array of messages and actions with type tags

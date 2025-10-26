@@ -3,10 +3,10 @@ import type { AgentStateType } from '../state.js';
 import { executeTool, allToolSchemas } from '../tools/index.js';
 import { CODING_INSTRUCTIONS } from '../../prompts/coding-instructions.js';
 
-const MAX_ITERATIONS = 25; // Increased from 15
+const MAX_ITERATIONS = 25; 
 
 // Tools that require human approval
-const APPROVAL_REQUIRED_TOOLS = ['write_file', 'edit_file'];
+const APPROVAL_REQUIRED_TOOLS = ['write_file', 'edit_file', 'delete_file', 'install_dependencies', 'execute_command'];
 
 export async function agentNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
   console.log('[Agent] Starting agent execution');
@@ -96,13 +96,33 @@ export async function agentNode(state: AgentStateType): Promise<Partial<AgentSta
         console.log(`[Agent] Tool ${toolName} requires approval, creating pending action`);
         
         // Create pending approval
+        let description: string;
+        switch (toolName) {
+          case 'write_file':
+            description = `Create/write file: ${toolArgs.filePath}`;
+            break;
+          case 'edit_file':
+            description = `Edit file: ${toolArgs.filePath}`;
+            break;
+          case 'delete_file':
+            description = `Delete: ${toolArgs.filePath}`;
+            break;
+          case 'install_dependencies':
+            const pkgs = toolArgs.packages?.join(', ') || 'all dependencies';
+            description = `Install (${toolArgs.packageManager}): ${pkgs}`;
+            break;
+          case 'execute_command':
+            description = `Execute: ${toolArgs.command}`;
+            break;
+          default:
+            description = `Execute ${toolName}`;
+        }
+        
         newPendingApprovals.push({
           id: toolCall.id,
           toolName,
           toolArgs,
-          description: toolName === 'write_file' 
-            ? `Create/write file: ${toolArgs.filePath}`
-            : `Edit file: ${toolArgs.filePath}`,
+          description,
         });
         
         // Add mock tool result to keep conversation flowing

@@ -11,6 +11,12 @@ import {
     semanticSearchTool, 
     searchToolSchemas 
   } from './search-tools.js';
+  import {
+    deleteFile,
+    installDependencies,
+    executeCommand,
+    systemToolSchemas,
+  } from './system-tools.js';
   import type { ToolResult, ToolCall } from './types.js';
 
   // Export all tools
@@ -22,12 +28,16 @@ import {
     glob_files: globFiles,
     ripgrep_search: ripgrepSearchTool,
     semantic_search: semanticSearchTool,
+    delete_file: deleteFile,
+    install_dependencies: installDependencies,
+    execute_command: executeCommand,
   };
 
   // Export all tool schemas
   export const allToolSchemas = [
     ...fileToolSchemas,
     ...searchToolSchemas,
+    ...systemToolSchemas,
   ];
 
   // Tool executor
@@ -37,7 +47,7 @@ import {
     rootPath: string
   ): Promise<ToolResult> {
     console.log(`[Tool] Executing ${toolName} with args:`, args);
-  
+
     try {
       switch (toolName) {
         case 'list_directory':
@@ -71,6 +81,24 @@ import {
         case 'semantic_search':
           return await semanticSearchTool(rootPath, args.query, args.topK);
         
+        case 'delete_file':
+          return await deleteFile(rootPath, args.filePath);
+        
+        case 'install_dependencies':
+          return await installDependencies(
+            rootPath, 
+            args.packageManager, 
+            args.packages,
+            args.isDev
+          );
+        
+        case 'execute_command':
+          return await executeCommand(
+            rootPath, 
+            args.command, 
+            args.timeout
+          );
+        
         default:
           return {
             success: false,
@@ -87,4 +115,4 @@ import {
   }
 
   export type { ToolResult, ToolCall };
-  export { fileToolSchemas, searchToolSchemas };
+  export { fileToolSchemas, searchToolSchemas, systemToolSchemas };

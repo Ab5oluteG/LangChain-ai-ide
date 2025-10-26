@@ -102,12 +102,6 @@ export default function ChatMessage({ message }: ChatMessageProps) {
                     PreTag="div"
                     {...props}
                     >
-                  {/* <SyntaxHighlighter
-                    style={vscDarkPlus}
-                    language={match[1]}
-                    PreTag="div"
-                    {...props}
-                  > */}
                     {codeString}
                   </SyntaxHighlighter>
                 </div>
