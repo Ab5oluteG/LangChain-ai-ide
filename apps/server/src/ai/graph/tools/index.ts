@@ -1,31 +1,35 @@
 import { 
-    listDirectory, 
-    readFile, 
-    globFiles, 
-    fileToolSchemas 
-  } from './file-tools.js';
+  listDirectory, 
+  readFile, 
+  writeFile,
+  editFile,
+  globFiles, 
+  fileToolSchemas 
+} from './file-tools.js';
   import { 
     ripgrepSearchTool, 
     semanticSearchTool, 
     searchToolSchemas 
   } from './search-tools.js';
   import type { ToolResult, ToolCall } from './types.js';
-  
+
   // Export all tools
   export const tools = {
     list_directory: listDirectory,
     read_file: readFile,
+    write_file: writeFile,
+    edit_file: editFile,
     glob_files: globFiles,
     ripgrep_search: ripgrepSearchTool,
     semantic_search: semanticSearchTool,
   };
-  
+
   // Export all tool schemas
   export const allToolSchemas = [
     ...fileToolSchemas,
     ...searchToolSchemas,
   ];
-  
+
   // Tool executor
   export async function executeTool(
     toolName: string,
@@ -41,6 +45,18 @@ import {
         
         case 'read_file':
           return await readFile(rootPath, args.filePath, args.maxLines);
+        
+        case 'write_file': 
+          return await writeFile(rootPath, args.filePath, args.content);
+        
+        case 'edit_file': 
+          return await editFile(
+            rootPath, 
+            args.filePath, 
+            args.oldString, 
+            args.newString, 
+            args.replaceAll || false
+          );
         
         case 'glob_files':
           return await globFiles(rootPath, args.pattern, args.maxResults);
@@ -69,6 +85,6 @@ import {
       };
     }
   }
-  
+
   export type { ToolResult, ToolCall };
   export { fileToolSchemas, searchToolSchemas };

@@ -14,7 +14,7 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [pendingActions, setPendingActions] = useState<(PendingAction & { description?: string; reasoning?: string })[]>([]);
+  const [pendingActions, setPendingActions] = useState<(PendingAction & { description?: string; reasoning?: string; createdAt?: number; })[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -193,7 +193,13 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
                 }
               });
             } else if (data.type === 'action') {
-              setPendingActions(prev => [...prev, data.data]);
+              console.log('[AiPanel] Received action:', data.data);
+              const actionWithStatus = {
+                ...data.data,
+                status: 'pending' as const,
+                createdAt: Date.now(),
+              };
+              setPendingActions(prev => [...prev, actionWithStatus]);
             } else if (data.type === 'guardrails') {
               console.warn('Guardrail issues:', data.data);
             } else if (data.type === 'complete') {
@@ -216,19 +222,33 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
     }
   };
 
-  const handleActionApproved = async () => {
-    if (conversation) {
-      const { actions } = await aiApi.getPendingActions(conversation.id);
-      setPendingActions(actions);
-      onActionExecuted?.();
-    }
-  };
+  // const handleActionApproved = async () => {
+  //   if (conversation) {
+  //     const { actions } = await aiApi.getPendingActions(conversation.id);
+  //     setPendingActions(actions);
+  //     onActionExecuted?.();
+  //   }
+  // };
 
-  const handleActionRejected = async () => {
-    if (conversation) {
-      const { actions } = await aiApi.getPendingActions(conversation.id);
-      setPendingActions(actions);
-    }
+  // const handleActionRejected = async () => {
+  //   if (conversation) {
+  //     const { actions } = await aiApi.getPendingActions(conversation.id);
+  //     setPendingActions(actions);
+  //   }
+  // };
+  const handleActionApproved = async (actionId: string) => {
+    // Update the action status in state instead of refetching
+    setPendingActions(prev => 
+      prev.map(a => a.id === actionId ? { ...a, status: 'approved' as const } : a)
+    );
+    onActionExecuted?.();
+  };
+  
+  const handleActionRejected = async (actionId: string) => {
+    // Update the action status in state instead of refetching
+    setPendingActions(prev => 
+      prev.map(a => a.id === actionId ? { ...a, status: 'rejected' as const } : a)
+    );
   };
 
   if (!root) {
@@ -392,19 +412,59 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
           </div>
         )}
 
-        {messages.map(msg => (
+        {/* {messages.map(msg => (
           <ChatMessage key={msg.id} message={msg} />
-        ))}
-
-        {/* Pending Actions */}
-        {pendingActions.filter(a => a.status === 'pending').map(action => (
+        ))} */}
+        
+        {/* {(() => {
+        const pending = pendingActions.filter(a => a.status === 'pending');
+        console.log('[AiPanel] Pending actions to render:', pending.length, pendingActions);
+        return pending.map(action => (
+            <ActionApproval
+              key={action.id}
+              action={action}
+              onApproved={handleActionApproved}
+              onRejected={handleActionRejected}
+            />
+          ));
+        })()} */}
+        {/* {pendingActions.map(action => (
           <ActionApproval
             key={action.id}
             action={action}
-            onApproved={handleActionApproved}
-            onRejected={handleActionRejected}
+            onApproved={() => handleActionApproved(action.id)}
+            onRejected={() => handleActionRejected(action.id)}
           />
-        ))}
+        ))} */}
+        {/* Interleave messages and actions by creation time */}
+        {(() => {
+          // Create a merged array of messages and actions with type tags
+          const items: Array<{ type: 'message' | 'action'; data: Message | typeof pendingActions[0]; createdAt: number }> = [
+            ...messages.map(msg => ({ type: 'message' as const, data: msg, createdAt: msg.createdAt })),
+            ...pendingActions.map(action => ({ type: 'action' as const, data: action, createdAt: action.createdAt || Date.now() }))
+          ];
+          
+          // Sort by creation time
+          items.sort((a, b) => a.createdAt - b.createdAt);
+          
+          // Render in order
+          return items.map((item, index) => {
+            if (item.type === 'message') {
+              return <ChatMessage key={`msg-${item.data.id}`} message={item.data as Message} />;
+            } else {
+              const action = item.data as typeof pendingActions[0];
+              return (
+                <ActionApproval
+                  key={`action-${action.id}`}
+                  action={action}
+                  onApproved={() => handleActionApproved(action.id)}
+                  onRejected={() => handleActionRejected(action.id)}
+                />
+              );
+            }
+          });
+        })()}
+
 
         {loading && (
           <div style={{

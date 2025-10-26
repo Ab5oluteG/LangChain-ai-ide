@@ -62,6 +62,40 @@ export default function App() {
 
   const refreshTree = () => setTreeVersion(v => v + 1);
 
+  const reloadOpenFiles = async () => {
+    if (!root || openFiles.length === 0) return;
+    
+    try {
+      // Reload all open files from disk
+      const updatedFiles = await Promise.all(
+        openFiles.map(async (file) => {
+          try {
+            const { content } = await fsApi.read(root, file.path);
+            // If the file hasn't been modified by the user (not dirty), update it
+            // If it's dirty, keep the user's changes
+            if (!file.isDirty) {
+              return {
+                ...file,
+                savedContent: content,
+                currentContent: content,
+              };
+            }
+            return file;
+          } catch (err) {
+            // If file doesn't exist anymore, keep the current state
+            console.warn(`Failed to reload file ${file.path}:`, err);
+            return file;
+          }
+        })
+      );
+      
+      setOpenFiles(updatedFiles);
+      console.log('Reloaded open files from disk');
+    } catch (err: any) {
+      console.error('Failed to reload open files:', err);
+    }
+  };
+
   const save = async () => {
     if (!activeFile || !root) return;
     try {
@@ -494,7 +528,10 @@ export default function App() {
           <AiPanel 
             root={root} 
             openFiles={openFiles.map(f => f.path)}
-            onActionExecuted={refreshTree}  // Add this line
+            onActionExecuted={() => {
+              refreshTree();
+              reloadOpenFiles();
+            }}
           />
         </ResizablePanel>
       </ResizablePanel>

@@ -1,8 +1,7 @@
-import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { FastifyInstance } from 'fastify';
 import { ConversationRepository, MessageRepository, PendingActionRepository } from './db/repositories.js';
 import { createAgentGraph } from './graph/graph.js';
 import type { AgentStateType } from './graph/state.js';
-import { streamChatCompletion } from './utils/llm.js';
 
 const convRepo = new ConversationRepository();
 const msgRepo = new MessageRepository();
@@ -24,7 +23,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
   });
 
   // Delete a conversation
-app.delete('/api/ai/conversations/:id', async (req, reply) => {
+  app.delete('/api/ai/conversations/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     
     const conversation = convRepo.findById(id);
@@ -63,9 +62,8 @@ app.delete('/api/ai/conversations/:id', async (req, reply) => {
     return { conversations };
   });
 
-
-// Send a message (with SSE streaming)
-app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
+  // Send a message (with SSE streaming)
+  app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as { message: string; openFiles?: string[] };
   
@@ -98,9 +96,8 @@ app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
       'Connection': 'keep-alive',
     });
   
-    // Build state - get history BEFORE the current message
+    // Build state
     const allMessages = msgRepo.findByConversation(id);
-    // Exclude the message we just added (it's the last one)
     const history = allMessages.slice(0, -1).map(m => ({
       role: m.role,
       content: m.content,
@@ -115,67 +112,117 @@ app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
       userMessage: body.message,
       chatHistory: history,
       openFiles: body.openFiles || [],
-      proposedActions: [],
-      guardrailIssues: [],
-      isSafe: true,
-      shouldWaitForApproval: false,
+      messages: [],
+      finalResponse: '',
       error: null,
     };
   
     try {
-      console.log('[AI Routes] Invoking graph...');
-      // Run the graph
+      console.log('[AI Routes] Starting agent graph...');
       const graph = createAgentGraph();
-      const result = await graph.invoke(initialState);
       
-      console.log('[AI Routes] Graph completed');
-      console.log('[AI Routes] Intent:', result.intent);
-      console.log('[AI Routes] Final response length:', result.finalResponse?.length);
-      console.log('[AI Routes] Proposed actions:', result.proposedActions?.length);
-      console.log('[AI Routes] Errors:', result.error);
-  
-      // If there are proposed actions, create pending actions
-      if (result.proposedActions && result.proposedActions.length > 0) {
-        console.log('[AI Routes] Creating pending actions...');
-        for (const action of result.proposedActions) {
-          const pendingAction = actionRepo.create(id, action.type, action.payload);
+      // Stream the graph execution
+      let finalResponse = '';
+      let lastMessageCount = 0;
+      let sentApprovalCount = 0;
+      
+      for await (const event of await graph.stream(initialState)) {
+        console.log('[AI Routes] Graph event:', Object.keys(event));
+        
+        const nodeOutput = Object.values(event)[0] as Partial<AgentStateType>;
+        
+        if (nodeOutput.messages) {
+          const messages = nodeOutput.messages;
           
+          for (let i = lastMessageCount; i < messages.length; i++) {
+            const msg = messages[i];
+            
+            if (msg.role === 'assistant' && msg.tool_calls) {
+              for (const toolCall of msg.tool_calls) {
+                reply.raw.write(`data: ${JSON.stringify({
+                  type: 'tool_call',
+                  data: {
+                    tool: toolCall.function.name,
+                    args: JSON.parse(toolCall.function.arguments),
+                  }
+                })}\n\n`);
+              }
+            }
+            
+            if (msg.role === 'tool') {
+              reply.raw.write(`data: ${JSON.stringify({
+                type: 'tool_result',
+                data: {
+                  success: !msg.content.startsWith('Error:'),
+                  content: msg.content.substring(0, 200) + (msg.content.length > 200 ? '...' : ''),
+                }
+              })}\n\n`);
+            }
+          }
+          
+          lastMessageCount = messages.length;
+        }
+        
+        // Check BOTH nodeOutput AND if pendingApprovals increased
+        const currentPendingCount = nodeOutput.pendingApprovals?.length || 0;
+        const previouslySent = sentApprovalCount || 0;
+        
+        if (currentPendingCount > previouslySent) {
+          console.log(`[AI Routes] Found ${currentPendingCount - previouslySent} new pending approvals`);
+          
+          // Send only the NEW approvals (not already sent)
+          const newApprovals = nodeOutput.pendingApprovals!.slice(previouslySent);
+          
+          for (const approval of newApprovals) {
+            console.log('[AI Routes] Creating pending action:', approval.description);
+            
+            const action = actionRepo.create(
+              id, 
+              'write',
+              approval.toolArgs
+            );
           reply.raw.write(`data: ${JSON.stringify({
             type: 'action',
             data: {
-              ...pendingAction,
-              description: action.description,
-              reasoning: action.reasoning,
+              id: action.id,
+              conversationId: id,
+              type: 'write',  
+              status: 'pending',
+              description: approval.description,
+              reasoning: approval.description,
+              payload: approval.toolArgs,
             }
           })}\n\n`);
+          console.log('[AI Routes] Sent action event to frontend:', action.id);
+        }
+
+          sentApprovalCount = currentPendingCount;
+          finalResponse = 'I\'ve prepared file modifications for your review. Please approve or reject them.';
+        }
+        
+        if (nodeOutput.finalResponse) {
+          finalResponse = nodeOutput.finalResponse;
         }
       }
-  
-    // Send guardrail issues if any
-    if (result.guardrailIssues && result.guardrailIssues.length > 0) {
-        reply.raw.write(`data: ${JSON.stringify({
-        type: 'guardrails',
-        data: result.guardrailIssues
-        })}\n\n`);
-        
-        // Also add to final response if blocking
-        const hasBlockingIssues = result.guardrailIssues.some(i => i.severity === 'error');
-        if (hasBlockingIssues && !result.finalResponse) {
-        result.finalResponse = `⚠️ Security issues detected. Please review before proceeding.`;
-        }
-    }
+
+      if (finalResponse === '') {
+        finalResponse = 'Please review and approve the proposed changes.';
+      }
+
+      console.log('[AI Routes] Graph completed');
+      console.log('[AI Routes] Final response length:', finalResponse.length);
   
       // Stream the final response
-      if (result.finalResponse) {
+      if (finalResponse) {
         console.log('[AI Routes] Streaming response...');
-        const words = result.finalResponse.split(' ');
+        const words = finalResponse.split(' ');
         for (const word of words) {
           reply.raw.write(`data: ${JSON.stringify({ type: 'token', data: word + ' ' })}\n\n`);
-          await new Promise(resolve => setTimeout(resolve, 50));
+          await new Promise(resolve => setTimeout(resolve, 30));
         }
   
         // Save assistant message
-        msgRepo.create(id, 'assistant', result.finalResponse);
+        msgRepo.create(id, 'assistant', finalResponse);
       } else {
         console.warn('[AI Routes] No final response from graph!');
         reply.raw.write(`data: ${JSON.stringify({ 
@@ -196,38 +243,77 @@ app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
     }
   });
 
-  // Get pending actions for a conversation
+  // Get pending actions for a conversation (kept for backward compatibility, but won't be used in new system)
   app.get('/api/ai/conversations/:id/pending-actions', async (req, reply) => {
     const { id } = req.params as { id: string };
     const actions = actionRepo.findPendingByConversation(id);
     return { actions };
   });
 
-  // Approve an action
   app.post('/api/ai/actions/:id/approve', async (req, reply) => {
     const { id } = req.params as { id: string };
     
+    console.log('[Action Approve] Approving action:', id);
+    
     const action = actionRepo.findById(id);
     if (!action) {
+      console.log('[Action Approve] Action not found:', id);
       return reply.code(404).send({ error: 'Action not found' });
     }
-
+  
+    console.log('[Action Approve] Action found:', action);
+  
     if (action.status !== 'pending') {
+      console.log('[Action Approve] Action not pending:', action.status);
       return reply.code(400).send({ error: 'Action is not pending' });
     }
-
-    // Execute the action
+  
+    const conversation = convRepo.findById(action.conversationId);
+    if (!conversation) {
+      console.log('[Action Approve] Conversation not found:', action.conversationId);
+      return reply.code(404).send({ error: 'Conversation not found' });
+    }
+  
+    console.log('[Action Approve] Conversation root:', conversation.rootPath);
+    console.log('[Action Approve] Action payload:', JSON.stringify(action.payload, null, 2));
+  
     try {
-      const result = await executeAction(action);
+      const { executeTool } = await import('./graph/tools/index.js');
+      
+      // Determine which tool to use based on payload
+      let toolName: string;
+      if (action.payload.oldString !== undefined) {
+        toolName = 'edit_file';
+      } else if (action.payload.content !== undefined) {
+        toolName = 'write_file';
+      } else {
+        throw new Error('Unknown payload format');
+      }
+      
+      console.log('[Action Approve] Executing tool:', toolName);
+      console.log('[Action Approve] Tool args:', action.payload);
+      
+      const result = await executeTool(toolName, action.payload, conversation.rootPath);
+      
+      console.log('[Action Approve] Tool result:', result);
+      
+      if (!result.success) {
+        throw new Error(result.error || 'Tool execution failed');
+      }
+      
       actionRepo.updateStatus(id, 'approved', result);
       return { success: true, result };
     } catch (error: any) {
+      console.error('[Action Approve] Error executing action:', error);
       actionRepo.updateStatus(id, 'rejected', { error: error.message });
-      return reply.code(500).send({ error: 'Action execution failed', details: error.message });
+      return reply.code(500).send({ 
+        error: 'Action execution failed', 
+        details: error.message 
+      });
     }
   });
 
-  // Reject an action
+  // Reject an action (kept for backward compatibility)
   app.post('/api/ai/actions/:id/reject', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as { reason?: string };
@@ -241,61 +327,3 @@ app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
     return { success: true };
   });
 }
-
-// Helper to execute approved actions
-async function executeAction(action: any) {
-    const { type, payload } = action;
-  
-    // Import the existing routes helpers
-    const { resolveSafe } = await import('../routes.js');
-    const { promises: fs } = await import('fs');
-    const path = await import('path');
-    const { execa } = await import('execa');
-  
-    // Get conversation to find root path
-    const conversation = convRepo.findById(action.conversationId);
-    if (!conversation) throw new Error('Conversation not found');
-  
-    switch (type) {
-      case 'write': {
-        const { abs } = resolveSafe(conversation.rootPath, payload.path);
-        
-        // Ensure directory exists
-        const dir = path.dirname(abs);
-        await fs.mkdir(dir, { recursive: true });
-        
-        await fs.writeFile(abs, payload.content, 'utf-8');
-        return { success: true, path: payload.path };
-      }
-  
-      case 'delete': {
-        const { abs } = resolveSafe(conversation.rootPath, payload.path);
-        await fs.rm(abs, { recursive: true, force: true });
-        return { success: true, path: payload.path };
-      }
-  
-      case 'exec': {
-        const { abs: cwd } = resolveSafe(conversation.rootPath, payload.cwd || '.');
-        const result = await execa(payload.cmd, [], {
-          cwd,
-          shell: true,
-          all: true,
-        });
-        return { exitCode: result.exitCode, output: result.all };
-      }
-  
-      case 'install': {
-        const { abs: cwd } = resolveSafe(conversation.rootPath, payload.cwd || '.');
-        const manager = payload.manager || 'pnpm';
-        const args = manager === 'pnpm'
-          ? ['add', ...(payload.dev ? ['-D'] : []), ...payload.packages]
-          : ['install', ...(payload.dev ? ['-D'] : []), ...payload.packages];
-        
-        const result = await execa(manager, args, { cwd, all: true });
-        return { exitCode: result.exitCode, output: result.all };
-      }
-  
-      default:
-        throw new Error(`Unknown action type: ${type}`);
-    }
-  }

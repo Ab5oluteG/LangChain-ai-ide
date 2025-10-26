@@ -19,11 +19,28 @@ function extToLanguage(filePath: string | null) {
     case 'jsx': return 'javascript';
     case 'json': return 'json';
     case 'css': return 'css';
+    case 'scss': return 'scss';
+    case 'less': return 'less';
     case 'html': return 'html';
     case 'md': return 'markdown';
     case 'sh': return 'shell';
+    case 'bash': return 'shell';
     case 'yml':
     case 'yaml': return 'yaml';
+    case 'py': return 'python';
+    case 'java': return 'java';
+    case 'cpp':
+    case 'cc':
+    case 'cxx': return 'cpp';
+    case 'c': return 'c';
+    case 'h':
+    case 'hpp': return 'cpp';
+    case 'go': return 'go';
+    case 'rs': return 'rust';
+    case 'rb': return 'ruby';
+    case 'php': return 'php';
+    case 'sql': return 'sql';
+    case 'xml': return 'xml';
     default: return 'plaintext';
   }
 }
