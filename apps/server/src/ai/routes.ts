@@ -69,10 +69,13 @@ export async function registerAiRoutes(app: FastifyInstance) {
   app.post('/api/ai/conversations/:id/messages', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as { message: string; openFiles?: string[] };
+
+    const apiKey = req.headers['x-openai-key'] as string | undefined;
   
     console.log('[AI Routes] Received message for conversation:', id);
     console.log('[AI Routes] Message:', body.message);
     console.log('[AI Routes] Open files:', body.openFiles);
+    console.log('[AI Routes] Has API key:', !!apiKey);
   
     const conversation = convRepo.findById(id);
     if (!conversation) {
@@ -84,8 +87,8 @@ export async function registerAiRoutes(app: FastifyInstance) {
     }
   
     // Check for OpenAI API key
-    if (!process.env.OPENAI_API_KEY) {
-      return reply.code(500).send({ error: 'OPENAI_API_KEY not configured' });
+    if (!apiKey && !process.env.OPENAI_API_KEY) {
+      return reply.code(500).send({ error: 'OpenAI API key not provided' });
     }
   
     // Save user message
@@ -115,6 +118,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
       userMessage: body.message,
       chatHistory: history,
       openFiles: body.openFiles || [],
+      apiKey: apiKey || process.env.OPENAI_API_KEY,
       messages: [],
       finalResponse: '',
       error: null,

@@ -1,8 +1,9 @@
 import OpenAI from 'openai';
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+function getOpenAIClient(apiKey?: string): OpenAI {
+  return new OpenAI({
+    apiKey: apiKey || process.env.OPENAI_API_KEY,
+  });
+}
 
 // Enhanced response type that includes tool calls
 export interface ChatCompletionResponse {
@@ -20,10 +21,13 @@ export interface ChatCompletionResponse {
 export async function chatCompletion(
   messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
   temperature: number = 0.7,
-  tools?: any[] // OpenAI tool schemas
+  tools?: any[], // OpenAI tool schemas
+  apiKey?: string
 ): Promise<ChatCompletionResponse> {
+  const openai = getOpenAIClient(apiKey);
+
   const params: any = {
-    model: 'gpt-4-turbo-preview',
+    model: 'gpt-4o',
     messages,
     temperature,
   };
@@ -39,16 +43,19 @@ export async function chatCompletion(
 
   return {
     content: message?.content || null,
-    toolCalls: message?.tool_calls as any, // OpenAI tool calls format
+    toolCalls: message?.tool_calls as any, 
   };
 }
 
 export async function streamChatCompletion(
   messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
-  temperature: number = 0.7
+  temperature: number = 0.7,
+  apiKey?: string 
 ): Promise<AsyncIterable<string>> {
+  const openai = getOpenAIClient(apiKey);
+
   const stream = await openai.chat.completions.create({
-    model: 'gpt-4-turbo-preview',
+    model: 'gpt-4o',
     messages,
     temperature,
     stream: true,

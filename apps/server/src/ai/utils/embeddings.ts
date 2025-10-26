@@ -1,13 +1,16 @@
 import OpenAI from 'openai';
 import { EmbeddingRepository } from '../db/repositories.js';
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+function getOpenAIClient(apiKey?: string): OpenAI {
+  return new OpenAI({
+    apiKey: apiKey || process.env.OPENAI_API_KEY,
+  });
+}
 
 const embeddingRepo = new EmbeddingRepository();
 
-export async function generateEmbedding(text: string): Promise<Float32Array> {
+export async function generateEmbedding(text: string, apiKey?: string): Promise<Float32Array> {
+  const openai = getOpenAIClient(apiKey);
   const response = await openai.embeddings.create({
     model: 'text-embedding-ada-002',
     input: text,
@@ -16,7 +19,8 @@ export async function generateEmbedding(text: string): Promise<Float32Array> {
   return new Float32Array(response.data[0].embedding);
 }
 
-export async function generateEmbeddings(texts: string[]): Promise<Float32Array[]> {
+export async function generateEmbeddings(texts: string[], apiKey?: string): Promise<Float32Array[]> {
+  const openai = getOpenAIClient(apiKey);
   const response = await openai.embeddings.create({
     model: 'text-embedding-ada-002',
     input: texts,

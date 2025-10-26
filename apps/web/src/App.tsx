@@ -5,6 +5,7 @@ import CodeEditor from './components/CodeEditor';
 import FileTree from './components/FileTree.tsx';
 import ResizablePanel from './components/ResizablePanel';
 import AiPanel from './components/ai/AiPanel';
+import SetupScreen from './components/SetupScreen';
 
 const RECENT_KEY = 'ide_recent_roots';
 
@@ -31,6 +32,8 @@ export default function App() {
   const [recents, setRecents] = useState<string[]>(loadRecents());
   const [suggestedRoots, setSuggestedRoots] = useState<string[]>([]);
   const [rootInput, setRootInput] = useState('');
+  const [isSetupComplete, setIsSetupComplete] = useState(false);
+  const [apiKey, setApiKey] = useState<string>('');
 
   const activeFile = openFiles.find(f => f.path === activeFilePath);
 
@@ -206,6 +209,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', handler);
   }, [activeFile, root]);
 
+
+  const handleSetupComplete = (rootPath: string, key: string) => {
+    setRoot(rootPath);
+    setApiKey(key);
+    setIsSetupComplete(true);
+    //localStorage.setItem('ide_last_root', rootPath);
+  };
+
+  // If setup not complete, show setup screen
+  if (!isSetupComplete) {
+    return <SetupScreen onComplete={handleSetupComplete} />;
+  }
+
   return (
     <div style={{ display: 'flex', height: '100vh', width: '100vw', overflow: 'hidden', margin: 0, padding: 0, backgroundColor: '#1e1e1e' }}>
       <ResizablePanel direction="horizontal" initialSize={280} minSize={200} maxSizeOffset={200}>
@@ -217,81 +233,29 @@ export default function App() {
           backgroundColor: '#252526',
           overflow: 'hidden'
         }}>
-          {/* Header */}
-          <div style={{ 
+
+        <div style={{ 
             padding: '12px', 
             borderBottom: '1px solid #3e3e42',
             flexShrink: 0,
             backgroundColor: '#252526'
           }}>
-            <div style={{ marginBottom: 8 }}>
-              <label style={{ fontSize: 11, color: '#cccccc', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                Project Root
+            <div style={{ marginBottom: 4 }}>
+              <label style={{ fontSize: 11, color: '#8c8c8c', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                Project
               </label>
             </div>
-            
-            <select
-              value={root}
-              onChange={(e) => setActiveRoot(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '6px 8px',
-                fontSize: 12,
-                border: '1px solid #3e3e42',
-                borderRadius: 4,
-                backgroundColor: '#3c3c3c',
-                color: '#cccccc',
-                marginBottom: 8
-              }}
-            >
-              <option value="" disabled>Select a folder…</option>
-              {recents.map((r) => (
-                <option key={r} value={r}>{r}</option>
-              ))}
-              {suggestedRoots
-                .filter((r) => !recents.includes(r))
-                .map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-            </select>
-
-            <div style={{ display: 'flex', gap: 4 }}>
-              <input
-                type="text"
-                placeholder="Path to project"
-                value={rootInput}
-                onChange={(e) => setRootInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') tryOpenRoot();
-                }}
-                style={{
-                  flex: 1,
-                  padding: '6px 8px',
-                  fontSize: 12,
-                  border: '1px solid #3e3e42',
-                  borderRadius: 4,
-                  backgroundColor: '#3c3c3c',
-                  color: '#cccccc',
-                  minWidth: 0
-                }}
-              />
-              <button 
-                onClick={tryOpenRoot} 
-                disabled={!rootInput.trim()}
-                style={{
-                  padding: '6px 12px',
-                  fontSize: 12,
-                  border: '1px solid #3e3e42',
-                  borderRadius: 4,
-                  backgroundColor: '#0e639c',
-                  color: '#ffffff',
-                  cursor: rootInput.trim() ? 'pointer' : 'not-allowed',
-                  opacity: rootInput.trim() ? 1 : 0.5,
-                  flexShrink: 0
-                }}
-              >
-                Open
-              </button>
+            <div style={{ 
+              fontSize: 12, 
+              color: '#cccccc', 
+              overflow: 'hidden', 
+              textOverflow: 'ellipsis', 
+              whiteSpace: 'nowrap',
+              padding: '6px 8px',
+              backgroundColor: '#3c3c3c',
+              borderRadius: 4,
+            }}>
+              {root}
             </div>
           </div>
 

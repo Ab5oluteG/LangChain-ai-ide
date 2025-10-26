@@ -127,10 +127,21 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
     setMessages(prev => [...prev, tempUserMsg]);
 
     try {
+
+      const apiKey = localStorage.getItem('openai_api_key');
+  
       // Send POST request with streaming response
+      const headers: Record<string, string> = { 
+        'Content-Type': 'application/json' 
+      };
+      
+      // Add API key header if it exists
+      if (apiKey) {
+        headers['X-OpenAI-Key'] = apiKey;
+      }
       const response = await fetch(`/api/ai/conversations/${conversation.id}/messages`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: headers,
         body: JSON.stringify({ message: userMessage, openFiles }),
       });
     

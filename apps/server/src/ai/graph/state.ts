@@ -11,6 +11,9 @@ export const AgentState = Annotation.Root({
   // Open files context (from IDE)
   openFiles: Annotation<string[]>,
   
+  // OpenAI API key
+  apiKey: Annotation<string>,
+  
   // Agent execution
   messages: Annotation<any[]>, // LangChain messages for agent execution
 

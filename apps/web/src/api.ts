@@ -1,7 +1,20 @@
 import ky from 'ky';
 import type { Conversation, Message, PendingAction } from '../../../packages/shared/src/index.js';
 
-export const api = ky.create({ prefixUrl: '/api' });
+export const getApiKey = () => localStorage.getItem('openai_api_key') || '';
+export const api = ky.create({ 
+  prefixUrl: '/api',
+  hooks: {
+    beforeRequest: [
+      request => {
+        const apiKey = getApiKey();
+        if (apiKey) {
+          request.headers.set('X-OpenAI-Key', apiKey);
+        }
+      }
+    ]
+  }
+});
 
 export const rootsApi = {
   list: () => api.get('roots').json<{ roots: string[] }>(),

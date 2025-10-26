@@ -59,7 +59,7 @@ export async function agentNode(state: AgentStateType): Promise<Partial<AgentSta
   }
 
   try {
-    const response = await chatCompletion(messages, 0.7, allToolSchemas);
+    const response = await chatCompletion(messages, 0.7, allToolSchemas, state.apiKey);
 
     const assistantMessage: any = {
       role: 'assistant',
