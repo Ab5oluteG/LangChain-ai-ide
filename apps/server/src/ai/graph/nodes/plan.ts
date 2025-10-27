@@ -18,37 +18,61 @@ const planToolSchemas = [
 const MAX_ITERATIONS = 10;
 
 /**
- * Plan phase: Create implementation plan
+ * Plan phase: Create implementation plan for current step
  */
 export async function planNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
-  console.log('[Plan] Starting planning phase');
+  console.log('[Plan] Starting planning phase for current step');
+
+  const currentStepIndex = state.currentStepIndex || 0;
+  const steps = state.decomposedSteps || [];
+  
+  if (currentStepIndex >= steps.length) {
+    console.log('[Plan] All steps completed');
+    const summary = steps.map((step, idx) => 
+      `${idx + 1}. ✓ ${step.description}`
+    ).join('\n');
+    
+    return {
+      phase: 'plan',
+      finalResponse: `✓ All steps completed successfully:\n\n${summary}`,
+      error: null,
+    };
+  }
+
+  const currentStep = steps[currentStepIndex];
+  console.log(`[Plan] Planning step ${currentStepIndex + 1}/${steps.length}: ${currentStep.description}`);
+  console.log(`[Plan] Step intent: ${currentStep.intent}`);
+
+  // Mark step as planning
+  const updatedSteps = [...steps];
+  updatedSteps[currentStepIndex] = { ...currentStep, status: 'planning' };
 
   try {
-    // Build context message from understanding phase
-    const contextSummary = state.context
-      ? `
-## Understanding from Previous Phase
+    // Build context for this specific step
+    const stepContext = `
+## Current Step (${currentStepIndex + 1}/${steps.length})
 
-**Intent**: ${state.context.intent}
+**Intent**: ${currentStep.intent}
+**Description**: ${currentStep.description}
+**Relevant Files**: ${currentStep.relevantFiles?.join(', ') || 'None identified'}
 
-**Understanding**: ${state.context.understanding}
+## Overall Request
+${state.userMessage}
 
-**Relevant Files**: ${state.context.relevantFiles.join(', ') || 'None identified'}
-
-**Codebase Insights**: ${state.context.codebaseInsights}
-`
-      : '';
+## Codebase Insights
+${state.codebaseInsights || 'None available'}
+`;
 
     const messages: any[] = [
       { role: 'system' as const, content: PLAN_INSTRUCTIONS },
       { 
         role: 'user' as const, 
-        content: `User request: ${state.userMessage}\n\nProject root: ${state.rootPath}\n${contextSummary}` 
+        content: `Project root: ${state.rootPath}\n${stepContext}\n\nPlease create a focused plan for this specific step only.` 
       },
     ];
 
     let iterationCount = 0;
-    let plan: any = null;
+    let stepPlan: any = null;
 
     // Allow agent to gather additional context if needed
     while (iterationCount < MAX_ITERATIONS) {
@@ -82,8 +106,8 @@ export async function planNode(state: AgentStateType): Promise<Partial<AgentStat
         const jsonMatch = content.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           try {
-            plan = JSON.parse(jsonMatch[0]);
-            console.log('[Plan] Plan extracted:', plan);
+            stepPlan = JSON.parse(jsonMatch[0]);
+            console.log('[Plan] Step plan extracted:', stepPlan);
             break;
           } catch (error) {
             console.error('[Plan] Failed to parse JSON:', error);
@@ -120,54 +144,62 @@ export async function planNode(state: AgentStateType): Promise<Partial<AgentStat
       }
     }
 
-    if (!plan) {
-      console.warn('[Plan] Failed to extract plan, using defaults');
-      plan = {
-        steps: [
-          {
+    if (!stepPlan) {
+      console.warn('[Plan] Failed to extract plan, creating default based on intent');
+      
+      // Create a sensible default plan based on step intent
+      switch (currentStep.intent) {
+        case 'command_execution':
+          stepPlan = {
+            action: 'execute',
+            command: currentStep.description,
+            description: currentStep.description,
+            timeout: 30000,
+          };
+          break;
+        
+        case 'dependency_install':
+          stepPlan = {
+            action: 'install',
+            packageManager: 'npm', // Default, should be detected
+            packages: [],
+            description: currentStep.description,
+          };
+          break;
+        
+        default:
+          stepPlan = {
             action: 'modify',
-            files: state.context?.relevantFiles || [],
-            description: state.userMessage,
-          },
-        ],
-        testStrategy: 'Manual testing required',
-        dependencies: [],
-      };
+            files: currentStep.relevantFiles || [],
+            description: currentStep.description,
+          };
+      }
     }
 
-    // Ensure all required fields are present
-    plan.steps = plan.steps || [];
-    plan.testStrategy = plan.testStrategy || 'No specific test strategy';
-    plan.dependencies = plan.dependencies || [];
+    // Ensure required fields are present
+    stepPlan.action = stepPlan.action || 'modify';
+    stepPlan.description = stepPlan.description || currentStep.description;
 
-    const isReadOnly = plan.steps.every((step: any) => 
-      step.action === 'read' || step.action === 'explore'
-    );
-    
-    if (isReadOnly) {
-      // For exploratory tasks, provide answer directly
-      return {
-        phase: 'plan',
-        plan,
-        messages: [],
-        finalResponse: `Based on my analysis:\n\n${state.context?.understanding || ''}\n\n${state.context?.codebaseInsights || ''}`,
-        error: null,
-      };
-    }
+    console.log(`[Plan] Plan for step ${currentStepIndex + 1} complete:`, stepPlan);
+
+    // Move to implementation
     return {
       phase: 'implement',
-      plan,
+      decomposedSteps: updatedSteps,
+      currentStepPlan: stepPlan,
       messages: [], // Reset messages for next phase
       error: null,
     };
 
   } catch (error: any) {
     console.error('[Plan] Error:', error);
+    updatedSteps[currentStepIndex] = { ...currentStep, status: 'failed' };
+    
     return {
       phase: 'plan',
-      error: `Planning phase failed: ${error.message}`,
-      finalResponse: 'I encountered an error while planning the implementation. Please try again.',
+      decomposedSteps: updatedSteps,
+      error: `Planning failed for step ${currentStepIndex + 1}: ${error.message}`,
+      finalResponse: `Failed to plan step ${currentStepIndex + 1}: ${currentStep.description}. Error: ${error.message}`,
     };
   }
 }
-

@@ -9,10 +9,26 @@ const MAX_ITERATIONS = 15;
 const APPROVAL_REQUIRED_TOOLS = ['write_file', 'edit_file', 'delete_file', 'install_dependencies', 'execute_command'];
 
 /**
- * Implement phase: Execute the plan by making file changes
+ * Implement phase: Execute the plan for current step
  */
 export async function implementNode(state: AgentStateType): Promise<Partial<AgentStateType>> {
-  console.log('[Implement] Starting implementation phase');
+  console.log('[Implement] Starting implementation phase for current step');
+
+  const currentStepIndex = state.currentStepIndex || 0;
+  const steps = state.decomposedSteps || [];
+  const currentStep = steps[currentStepIndex];
+  const currentPlan = state.currentStepPlan;
+
+  if (!currentStep) {
+    console.error('[Implement] No current step found');
+    return {
+      phase: 'implement',
+      error: 'No current step to implement',
+      finalResponse: 'Implementation error: no current step found',
+    };
+  }
+
+  console.log(`[Implement] Implementing step ${currentStepIndex + 1}/${steps.length}: ${currentStep.description}`);
 
   const messages = state.messages || [];
   const pendingApprovals = state.pendingApprovals || [];
@@ -23,6 +39,7 @@ export async function implementNode(state: AgentStateType): Promise<Partial<Agen
   if (pendingApprovals.length > 0) {
     console.log('[Implement] Waiting for user approval, pausing execution');
     return {
+      phase: 'implement',
       messages,
       pendingApprovals,
       implementedChanges,
@@ -33,50 +50,81 @@ export async function implementNode(state: AgentStateType): Promise<Partial<Agen
 
   // Check iteration limit
   if (iterationCount >= MAX_ITERATIONS) {
-    console.log('[Implement] Max iterations reached');
-    const filesList = implementedChanges.length > 0 
-      ? implementedChanges.map(c => `${c.action}: ${c.file}`).join(', ')
-      : 'No changes made';
-    return {
-      phase: 'implement',
-      messages,
-      implementedChanges,
-      finalResponse: `Implementation completed after ${MAX_ITERATIONS} iterations. ${filesList}`,
-      error: null,
+    console.log('[Implement] Max iterations reached for current step');
+    
+    // Mark step as completed (or failed if no changes)
+    const updatedSteps = [...steps];
+    updatedSteps[currentStepIndex] = { 
+      ...currentStep, 
+      status: implementedChanges.length > 0 ? 'completed' : 'failed'
     };
+    
+    // Check if more steps remain
+    if (currentStepIndex + 1 < steps.length) {
+      return {
+        phase: 'plan', // Move to next step
+        decomposedSteps: updatedSteps,
+        currentStepIndex: currentStepIndex + 1,
+        currentStepPlan: null,
+        messages: [],
+        implementedChanges: [],
+        iterationCount: 0,
+        error: null,
+      };
+    } else {
+      const summary = updatedSteps.map((step, idx) => 
+        `${idx + 1}. ${step.status === 'completed' ? '✓' : '✗'} ${step.description}`
+      ).join('\n');
+      
+      return {
+        phase: 'implement',
+        decomposedSteps: updatedSteps,
+        finalResponse: `All steps processed:\n\n${summary}`,
+        error: null,
+      };
+    }
   }
 
   try {
-    // Initialize messages if first iteration
-    if (messages.length === 0) {
-      // Build context from previous phases
-      const contextSummary = state.context
-        ? `
-## Understanding
-
-**Intent**: ${state.context.intent}
-**Understanding**: ${state.context.understanding}
-**Relevant Files**: ${state.context.relevantFiles.join(', ') || 'None'}
-`
+    // Initialize messages if first iteration OR if starting fresh (no tool_calls in messages)
+    // This ensures each step starts with fresh context
+    const hasToolCalls = messages.some((m: any) => m.role === 'assistant' && m.tool_calls);
+    
+    if (messages.length === 0 || !hasToolCalls) {
+      console.log('[Implement] Initializing fresh messages for step implementation');
+      
+      // Build summary of completed steps to provide context
+      const completedSteps = steps
+        .slice(0, currentStepIndex)
+        .filter(s => s.status === 'completed')
+        .map((s, idx) => `${idx + 1}. ✓ ${s.description}`)
+        .join('\n');
+      
+      const completedStepsContext = completedSteps 
+        ? `\n## Previously Completed Steps\n\n${completedSteps}\n\n**Note**: The above steps have already been completed. Do not repeat them.\n`
         : '';
+      
+      const stepContext = `
+## Current Step (${currentStepIndex + 1}/${steps.length})
 
-      const planSummary = state.plan
-        ? `
-## Implementation Plan
+**Intent**: ${currentStep.intent}
+**Description**: ${currentStep.description}
+**Relevant Files**: ${currentStep.relevantFiles?.join(', ') || 'None'}
+${completedStepsContext}
+## Step Plan
 
-${state.plan.steps.map((step, idx) => 
-  `${idx + 1}. **${step.action}** ${step.files.join(', ')}: ${step.description}`
-).join('\n')}
+${JSON.stringify(currentPlan, null, 2)}
 
-**Test Strategy**: ${state.plan.testStrategy}
-`
-        : '';
+## Overall Request
+${state.userMessage}
+`;
 
+      messages.length = 0; // Clear any old messages
       messages.push(
         { role: 'system', content: IMPLEMENT_INSTRUCTIONS },
         { 
           role: 'user', 
-          content: `User request: ${state.userMessage}\n\nProject root: ${state.rootPath}\n${contextSummary}\n${planSummary}\n\nPlease implement the planned changes.`
+          content: `Project root: ${state.rootPath}\n${stepContext}\n\nPlease implement this step according to the plan.`
         }
       );
     }
@@ -94,31 +142,42 @@ ${state.plan.steps.map((step, idx) =>
 
     messages.push(assistantMessage);
 
-    // If no tool calls, implementation might be complete
+    // If no tool calls, step might be complete
     if (!response.toolCalls || response.toolCalls.length === 0) {
-      console.log('[Implement] No tool calls, checking if implementation is complete');
+      console.log('[Implement] No tool calls, checking if step is complete');
       
-      if (implementedChanges.length > 0) {
-        const filesList = implementedChanges.map(c => `${c.action}: ${c.file}`).join(', ');
+      // Mark current step as completed
+      const updatedSteps = [...steps];
+      updatedSteps[currentStepIndex] = { ...currentStep, status: 'completed' };
+      
+      // Check if more steps remain
+      if (currentStepIndex + 1 < steps.length) {
+        console.log(`[Implement] Step ${currentStepIndex + 1} complete, moving to step ${currentStepIndex + 2}`);
+        return {
+          phase: 'plan', // Plan next step
+          decomposedSteps: updatedSteps,
+          currentStepIndex: currentStepIndex + 1,
+          currentStepPlan: null,
+          messages: [], // Clear messages for fresh start on next step
+          implementedChanges: [],
+          iterationCount: 0,
+          pendingApprovals: [], // Clear pending approvals
+          error: null,
+        };
+      } else {
+        // All steps completed
+        console.log('[Implement] All steps completed');
+        const summary = updatedSteps.map((step, idx) => 
+          `${idx + 1}. ✓ ${step.description}`
+        ).join('\n');
+        
         return {
           phase: 'implement',
-          messages,
-          implementedChanges,
-          iterationCount: iterationCount + 1,
-          finalResponse: `✓ Implementation complete. Modified ${implementedChanges.length} file(s): ${filesList}`,
+          decomposedSteps: updatedSteps,
+          finalResponse: `✓ All steps completed successfully:\n\n${summary}`,
           error: null,
         };
       }
-      
-      // Otherwise, continue iterating
-      return {
-        phase: 'implement',
-        messages,
-        implementedChanges,
-        iterationCount: iterationCount + 1,
-        finalResponse: '',
-        error: null,
-      };
     }
 
     console.log(`[Implement] Executing ${response.toolCalls.length} tool call(s)`);
@@ -174,13 +233,6 @@ ${state.plan.steps.map((step, idx) =>
             toolName,
           });
         }
-        
-        // Add mock tool result to keep conversation flowing
-        // messages.push({
-        //   role: 'tool',
-        //   tool_call_id: toolCall.id,
-        //   content: `File modification proposed and awaiting your approval. You can review and approve/reject this change.`,
-        // });
       } else {
         // Execute non-approval tools immediately
         const result = await executeTool(toolName, toolArgs, state.rootPath);
@@ -199,6 +251,9 @@ ${state.plan.steps.map((step, idx) =>
     if (newPendingApprovals.length > 0) {
       return {
         phase: 'implement',
+        decomposedSteps: steps, // **ADD THIS**
+        currentStepIndex, // **ADD THIS** 
+        currentStepPlan: currentPlan,
         messages,
         pendingApprovals: [...pendingApprovals, ...newPendingApprovals],
         implementedChanges,
@@ -220,13 +275,18 @@ ${state.plan.steps.map((step, idx) =>
 
   } catch (error: any) {
     console.error('[Implement] Error:', error);
+    
+    // Mark step as failed
+    const updatedSteps = [...steps];
+    updatedSteps[currentStepIndex] = { ...currentStep, status: 'failed' };
+    
     return {
       phase: 'implement',
+      decomposedSteps: updatedSteps,
       messages,
       implementedChanges,
-      finalResponse: 'I encountered an error during implementation. Please try again.',
+      finalResponse: `Step ${currentStepIndex + 1} failed: ${error.message}`,
       error: error.message,
     };
   }
 }
-

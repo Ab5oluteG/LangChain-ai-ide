@@ -5,7 +5,7 @@ import { planNode } from './nodes/plan.js';
 import { implementNode } from './nodes/implement.js';
 
 /**
- * Route based on current phase (3-phase architecture)
+ * Route based on current phase (multi-step architecture)
  */
 function phaseRouter(state: AgentStateType): string {
   console.log(`[Graph] Current phase: ${state.phase}`);
@@ -27,6 +27,21 @@ function phaseRouter(state: AgentStateType): string {
     return 'end';
   }
   
+  // Check if all steps are completed
+  const steps = state.decomposedSteps || [];
+  const currentStepIndex = state.currentStepIndex || 0;
+  
+  if (steps.length > 0 && currentStepIndex >= steps.length) {
+    console.log('[Graph] All steps completed');
+    return 'end';
+  }
+  
+  // Log current progress
+  if (steps.length > 0) {
+    const currentStep = steps[currentStepIndex];
+    console.log(`[Graph] Progress: Step ${currentStepIndex + 1}/${steps.length} - ${currentStep?.description || 'unknown'} (status: ${currentStep?.status || 'unknown'})`);
+  }
+  
   // Route based on phase
   const phase = state.phase || 'understand';
   
@@ -44,7 +59,11 @@ function phaseRouter(state: AgentStateType): string {
 }
 
 /**
- * Flow: Understand → Plan → Implement
+ * Flow: Understand (decompose) → [For each step: Plan → Implement] → Complete
+ * 
+ * The understand phase decomposes the request into steps.
+ * Then we loop through: plan step → implement step → move to next step.
+ * Each step gets approval before execution.
  */
 export function createAgentGraph() {
   const workflow = new StateGraph(AgentState)
@@ -60,7 +79,7 @@ export function createAgentGraph() {
       'end': END,
     })
     
-    // After each phase, route to the next phase or end
+    // After understand, route to plan (for first step) or end (for questions)
     .addConditionalEdges('understandPhase', phaseRouter, {
       'understandPhase': 'understandPhase',
       'planPhase': 'planPhase',
@@ -68,13 +87,16 @@ export function createAgentGraph() {
       'end': END,
     })
     
+    // After plan, route to implement (execute the step)
     .addConditionalEdges('planPhase', phaseRouter, {
       'planPhase': 'planPhase',
       'implementPhase': 'implementPhase',
       'end': END,
     })
     
+    // After implement, route back to plan (for next step) or end (if done)
     .addConditionalEdges('implementPhase', phaseRouter, {
+      'planPhase': 'planPhase', // Go back to plan next step
       'implementPhase': 'implementPhase',
       'end': END,
     });

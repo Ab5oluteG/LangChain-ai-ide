@@ -48,6 +48,17 @@ function migrate(db: Database.Database) {
     db.exec(stmt);
   }
 
+  // Migration: Add graph_state column if it doesn't exist
+  try {
+    db.exec(`ALTER TABLE conversations ADD COLUMN graph_state TEXT`);
+    console.log('Added graph_state column to conversations table');
+  } catch (error: any) {
+    // Column already exists, ignore
+    if (!error.message.includes('duplicate column name')) {
+      console.error('Migration error:', error);
+    }
+  }
+
   console.log('Database migrations completed');
 }
 

@@ -185,4 +185,18 @@ export const aiApi = {
       throw new Error(message || 'Failed to reject action');
     }
   },
+
+  continueConversation: (conversationId: string): EventSource => {
+    const apiKey = getApiKey();
+    // Add API key as query parameter since EventSource doesn't support custom headers
+    const url = new URL(`/api/ai/conversations/${conversationId}/continue`, window.location.origin);
+    if (apiKey) {
+      url.searchParams.set('apiKey', apiKey);
+    }
+    
+    // EventSource will automatically do a GET request with SSE
+    const eventSource = new EventSource(url.toString());
+
+    return eventSource;
+  },
 };

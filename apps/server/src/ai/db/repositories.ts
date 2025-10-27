@@ -85,6 +85,35 @@ export class ConversationRepository {
       UPDATE conversations SET updated_at = ? WHERE id = ?
     `).run(Date.now(), id);
   }
+
+  saveGraphState(id: string, state: any) {
+    this.db.prepare(`
+      UPDATE conversations SET graph_state = ?, updated_at = ? WHERE id = ?
+    `).run(JSON.stringify(state), Date.now(), id);
+  }
+
+  loadGraphState(id: string): any | null {
+    const row = this.db.prepare(`
+      SELECT graph_state FROM conversations WHERE id = ?
+    `).get(id) as { graph_state: string | null } | undefined;
+
+    if (!row || !row.graph_state) {
+      return null;
+    }
+
+    try {
+      return JSON.parse(row.graph_state);
+    } catch (error) {
+      console.error('[DB] Failed to parse graph state:', error);
+      return null;
+    }
+  }
+
+  clearGraphState(id: string) {
+    this.db.prepare(`
+      UPDATE conversations SET graph_state = NULL WHERE id = ?
+    `).run(id);
+  }
 }
 
 export class MessageRepository {
@@ -148,6 +177,20 @@ export class PendingActionRepository {
       ORDER BY created_at ASC
     `).all(conversationId) as any[];
 
+    return rows.map(row => ({
+      ...row,
+      payload: JSON.parse(row.payload),
+      result: row.result ? JSON.parse(row.result) : undefined
+    }));
+  }
+
+  findByConversationId(conversationId: string): PendingAction[] {
+    const rows = this.db.prepare(`
+      SELECT id, conversation_id as conversationId, type, payload, status, result, created_at as createdAt
+      FROM pending_actions WHERE conversation_id = ?
+      ORDER BY created_at ASC
+    `).all(conversationId) as any[];
+  
     return rows.map(row => ({
       ...row,
       payload: JSON.parse(row.payload),

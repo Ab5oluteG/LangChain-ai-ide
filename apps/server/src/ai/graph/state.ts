@@ -23,6 +23,28 @@ export const AgentState = Annotation.Root({
     toolArgs: any;
     description: string;
   }>>,
+
+  // Multi-step execution tracking
+  decomposedSteps: Annotation<Array<{
+    stepNumber: number;
+    intent: string; // 'feature', 'bugfix', 'dependency_install', 'command_execution', etc.
+    description: string;
+    status: 'pending' | 'planning' | 'implementing' | 'completed' | 'failed';
+    relevantFiles?: string[];
+  }>>,
+  
+  currentStepIndex: Annotation<number>, // Which step we're currently on
+  
+  // Per-step plan (instead of single plan for everything)
+  currentStepPlan: Annotation<{
+    action: string;
+    files: string[];
+    description: string;
+    command?: string;
+  } | null>,
+
+  // Codebase insights from understanding phase
+  codebaseInsights: Annotation<string>,
   
   // Final output
   finalResponse: Annotation<string>,

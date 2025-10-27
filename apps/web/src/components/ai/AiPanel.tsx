@@ -234,12 +234,27 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
   };
 
   const handleActionApproved = async (actionId: string) => {
-    // Update the action status in state instead of refetching
-    setPendingActions(prev => 
-      prev.map(a => a.id === actionId ? { ...a, status: 'approved' as const } : a)
-    );
+    // Update the action status in state
+    setPendingActions(prev => {
+      const updated = prev.map(a => a.id === actionId ? { ...a, status: 'approved' as const } : a);
+      
+      // Check if all actions are now approved
+      const allApproved = updated.every(a => a.status === 'approved' || a.status === 'rejected');
+      const hasApproved = updated.some(a => a.status === 'approved');
+      
+      // If all actions are approved/rejected and at least one was approved, continue execution
+      if (allApproved && hasApproved && conversation) {
+        console.log('[AiPanel] All actions approved, continuing conversation...');
+        setTimeout(() => {
+          handleContinueConversation();
+        }, 500); // Small delay to ensure state is updated
+      }
+      
+      return updated;
+    });
+    
     // Refetch messages to show the tool result
-  if (conversation) {
+    if (conversation) {
       try {
         const { messages: msgs } = await aiApi.getConversation(conversation.id);
         setMessages(msgs);
@@ -248,6 +263,47 @@ export default function AiPanel({ root, openFiles, onActionExecuted }: AiPanelPr
       }
     }
     onActionExecuted?.();
+  };
+
+  const handleContinueConversation = () => {
+    if (!conversation || loading) return; // Prevent duplicate calls while already loading
+    
+    console.log('[AiPanel] Continuing conversation:', conversation.id);
+    setLoading(true);
+    setError(null);
+    
+    const eventSource = aiApi.continueConversation(conversation.id);
+    
+    eventSource.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      
+      if (data.type === 'token') {
+        setMessages(prev => {
+          const last = prev[prev.length - 1];
+          if (last && last.role === 'assistant' && !last.content.startsWith('###')) {
+            return [...prev.slice(0, -1), { ...last, content: last.content + data.data }];
+          } else {
+            return [...prev, { id: Date.now().toString(), conversationId: conversation.id, role: 'assistant' as const, content: data.data, createdAt: Date.now() }];
+          }
+        });
+      } else if (data.type === 'action') {
+        setPendingActions(prev => [...prev, data.data]);
+      } else if (data.type === 'complete') {
+        setLoading(false);
+        eventSource.close();
+      } else if (data.type === 'error') {
+        setError(data.data);
+        setLoading(false);
+        eventSource.close();
+      }
+    };
+    
+    eventSource.onerror = (err) => {
+      console.error('[AiPanel] EventSource error during continue:', err);
+      setError('Connection error during continuation');
+      setLoading(false);
+      eventSource.close();
+    };
   };
   
   const handleActionRejected = async (actionId: string) => {

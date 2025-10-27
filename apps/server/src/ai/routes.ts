@@ -158,11 +158,13 @@ export async function registerAiRoutes(app: FastifyInstance) {
       let lastMessageCount = 0;
       let sentApprovalCount = 0;
       let lastPhase = 'understand';
+      let lastValidState: Partial<AgentStateType> | null = null;
       
       for await (const event of await graph.stream(initialState)) {
         console.log('[AI Routes] Graph event:', Object.keys(event));
         
         const nodeOutput = Object.values(event)[0] as Partial<AgentStateType>;
+        lastValidState = nodeOutput;
         
         // Stream phase changes
         if (nodeOutput.phase && nodeOutput.phase !== lastPhase) {
@@ -227,7 +229,8 @@ export async function registerAiRoutes(app: FastifyInstance) {
               'write',
               {
                 ...approval.toolArgs,
-                _toolName: approval.toolName  // Store toolName in payload with _ prefix
+                _toolName: approval.toolName,  // Store toolName in payload with _ prefix
+                _toolCallId: approval.id  // Store tool call ID for later use
               }
             );
 
@@ -280,11 +283,30 @@ export async function registerAiRoutes(app: FastifyInstance) {
 
           sentApprovalCount = currentPendingCount;
           //finalResponse = 'I\'ve prepared file modifications for your review. Please approve or reject them.';
+          
+          // Save graph state when pausing for approvals
+          console.log('[AI Routes] Saving graph state for resumption');
+          convRepo.saveGraphState(id, {
+            decomposedSteps: nodeOutput.decomposedSteps,
+            currentStepIndex: nodeOutput.currentStepIndex,
+            currentStepPlan: nodeOutput.currentStepPlan,
+            codebaseInsights: nodeOutput.codebaseInsights,
+            phase: nodeOutput.phase,
+            iterationCount: nodeOutput.iterationCount,
+            implementedChanges: nodeOutput.implementedChanges,
+            messages: nodeOutput.messages, // Save messages with pending tool calls
+          });
         }
         
         if (nodeOutput.finalResponse) {
           finalResponse = nodeOutput.finalResponse;
         }
+      }
+      
+      // Clear state when complete (no pending approvals)
+      if (!lastValidState?.pendingApprovals || lastValidState.pendingApprovals.length === 0) {
+        console.log('[AI Routes] Clearing graph state (task complete)');
+        convRepo.clearGraphState(id);
       }
 
       if (finalResponse === '') {
@@ -382,8 +404,8 @@ export async function registerAiRoutes(app: FastifyInstance) {
         }
       }
       
-      // Remove _toolName from args before executing
-      const { _toolName, ...toolArgs } = action.payload;
+      // Remove internal fields from args before executing
+      const { _toolName, _toolCallId, ...toolArgs } = action.payload;
       
       console.log('[Action Approve] Executing tool:', toolName);
       console.log('[Action Approve] Tool args:', toolArgs);
@@ -441,6 +463,297 @@ export async function registerAiRoutes(app: FastifyInstance) {
       });
     }
   });
+
+  // Support both GET (for EventSource) and POST for continue endpoint
+  const handleContinue = async (req: any, reply: any) => {
+    const { id } = req.params as { id: string };
+    const apiKeyHeader = req.headers['x-openai-key'] as string | undefined;
+    const apiKeyQuery = (req.query as any)?.apiKey as string | undefined;
+    const apiKey = apiKeyHeader || apiKeyQuery;
+    
+    console.log('[AI Routes] Continuing conversation:', id);
+    
+    const conversation = convRepo.findById(id);
+    if (!conversation) {
+      return reply.code(404).send({ error: 'Conversation not found' });
+    }
+
+    if (!apiKey && !process.env.OPENAI_API_KEY) {
+      return reply.code(500).send({ error: 'OpenAI API key not provided' });
+    }
+  
+    // Check if there are pending actions
+    const allActions = actionRepo.findByConversationId(id);
+    const stillPending = allActions.filter(a => a.status === 'pending');
+    
+    if (stillPending.length > 0) {
+      return reply.code(400).send({ 
+        error: 'Cannot continue with pending actions',
+        pendingCount: stillPending.length 
+      });
+    }
+
+    // Load saved graph state
+    const savedState = convRepo.loadGraphState(id);
+    if (!savedState) {
+      return reply.code(400).send({ error: 'No saved state found to continue' });
+    }
+
+    console.log('[AI Routes] Restored state:', {
+      phase: savedState.phase,
+      currentStepIndex: savedState.currentStepIndex,
+      stepsCount: savedState.decomposedSteps?.length,
+    });
+
+    // Get messages for context
+    const allMessages = msgRepo.findByConversation(id);
+    const lastUserMessage = [...allMessages].reverse().find(m => m.role === 'user');
+
+    // Set up SSE
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+    });
+
+    // Inject tool responses for approved actions back into messages
+    const approvedActions = allActions.filter(a => a.status === 'approved');
+    const restoredMessages = [...(savedState.messages || [])];
+    
+    // First, collect all tool_call_ids that exist in the current messages
+    const existingToolCallIds = new Set<string>();
+    for (const msg of restoredMessages) {
+      if (msg.role === 'assistant' && msg.tool_calls) {
+        for (const toolCall of msg.tool_calls) {
+          existingToolCallIds.add(toolCall.id);
+        }
+      }
+    }
+    
+    console.log('[AI Routes] Existing tool_call_ids in messages:', Array.from(existingToolCallIds));
+    
+    // Only add tool response messages for actions whose tool_call_id exists in current messages
+    let addedResponses = 0;
+    for (const action of approvedActions) {
+      if (action.result && action.payload._toolCallId) {
+        const toolCallId = action.payload._toolCallId;
+        
+        // Only add if this tool_call_id exists in the current messages
+        if (existingToolCallIds.has(toolCallId)) {
+          restoredMessages.push({
+            role: 'tool',
+            tool_call_id: toolCallId,
+            content: JSON.stringify(action.result, null, 2),
+          });
+          addedResponses++;
+          console.log(`[AI Routes] Added tool response for tool_call_id: ${toolCallId}`);
+        } else {
+          console.log(`[AI Routes] Skipped tool response for tool_call_id ${toolCallId} (not in current messages)`);
+        }
+      }
+    }
+    
+    console.log('[AI Routes] Restored messages count:', restoredMessages.length);
+    console.log('[AI Routes] Added tool responses:', addedResponses, 'of', approvedActions.length, 'approved actions');
+
+    // Restore state with cleared approvals
+    const continueState: Partial<AgentStateType> = {
+      conversationId: id,
+      rootPath: conversation.rootPath,
+      userMessage: lastUserMessage?.content || '',
+      chatHistory: allMessages.slice(0, -1).map(m => ({ role: m.role, content: m.content })),
+      openFiles: [],
+      apiKey: apiKey || process.env.OPENAI_API_KEY,
+      pendingApprovals: [], // Clear approvals - they've been processed
+      finalResponse: '',
+      error: null,
+      maxIterations: 15,
+      ...savedState, // Restore saved state
+      // Only restore messages if they have pending tool calls that need responses
+      // Otherwise start fresh to avoid confusion between steps
+      messages: addedResponses > 0 ? restoredMessages : [],
+    };
+
+    try {
+      console.log('[AI Routes] Resuming graph execution...');
+      const graph = createAgentGraph();
+      let finalResponse = '';
+      let lastMessageCount = savedState.messages?.length || 0;
+      let sentApprovalCount = 0;
+      let lastPhase = savedState.phase || 'implement';
+      let lastValidState: Partial<AgentStateType> | null = null;
+      
+      for await (const event of await graph.stream(continueState)) {
+        console.log('[AI Routes] Graph event:', Object.keys(event));
+        
+        const nodeOutput = Object.values(event)[0] as Partial<AgentStateType>;
+        lastValidState = nodeOutput;
+        
+        // Stream phase changes
+        if (nodeOutput.phase && nodeOutput.phase !== lastPhase) {
+          console.log(`[AI Routes] Phase changed: ${lastPhase} -> ${nodeOutput.phase}`);
+          lastPhase = nodeOutput.phase;
+          reply.raw.write(`data: ${JSON.stringify({
+            type: 'phase',
+            data: {
+              phase: nodeOutput.phase,
+              timestamp: Date.now(),
+            }
+          })}\n\n`);
+        }
+        
+        if (nodeOutput.messages) {
+          const messages = nodeOutput.messages;
+          
+          for (let i = lastMessageCount; i < messages.length; i++) {
+            const msg = messages[i];
+            
+            if (msg.role === 'assistant' && msg.tool_calls) {
+              for (const toolCall of msg.tool_calls) {
+                reply.raw.write(`data: ${JSON.stringify({
+                  type: 'tool_call',
+                  data: {
+                    tool: toolCall.function.name,
+                    args: JSON.parse(toolCall.function.arguments),
+                  }
+                })}\n\n`);
+              }
+            }
+            
+            if (msg.role === 'tool') {
+              reply.raw.write(`data: ${JSON.stringify({
+                type: 'tool_result',
+                data: {
+                  success: !msg.content.startsWith('Error:'),
+                  content: msg.content.substring(0, 200) + (msg.content.length > 200 ? '...' : ''),
+                }
+              })}\n\n`);
+            }
+          }
+          
+          lastMessageCount = messages.length;
+        }
+        
+        // Check for new pending approvals
+        const currentPendingCount = nodeOutput.pendingApprovals?.length || 0;
+        const previouslySent = sentApprovalCount || 0;
+        
+        if (currentPendingCount > previouslySent) {
+          console.log(`[AI Routes] Found ${currentPendingCount - previouslySent} new pending approvals`);
+          
+          const newApprovals = nodeOutput.pendingApprovals!.slice(previouslySent);
+          
+          for (const approval of newApprovals) {
+            console.log('[AI Routes] Creating pending action:', approval.description);
+            
+            const action = actionRepo.create(
+              id, 
+              'write',
+              {
+                ...approval.toolArgs,
+                _toolName: approval.toolName,
+                _toolCallId: approval.id  // Store tool call ID for later use
+              }
+            );
+
+            const actionMessage = `### Proposed Change: ${approval.description}\n\n`;
+            let detailedMessage = actionMessage;
+            
+            if (approval.toolArgs.filePath) {
+              detailedMessage += `**File:** \`${approval.toolArgs.filePath}\`\n\n`;
+              
+              if (approval.toolArgs.oldString && approval.toolArgs.newString) {
+                detailedMessage += `**Before:**\n\`\`\`${getLanguageFromPath(approval.toolArgs.filePath)}\n${approval.toolArgs.oldString}\n\`\`\`\n\n`;
+                detailedMessage += `**After:**\n\`\`\`${getLanguageFromPath(approval.toolArgs.filePath)}\n${approval.toolArgs.newString}\n\`\`\``;
+              } else if (approval.toolArgs.content) {
+                detailedMessage += `\`\`\`${getLanguageFromPath(approval.toolArgs.filePath)}\n${approval.toolArgs.content}\n\`\`\``;
+              }
+            }
+            
+            msgRepo.create(id, 'assistant', detailedMessage);
+            
+            reply.raw.write(`data: ${JSON.stringify({
+              type: 'action',
+              data: {
+                id: action.id,
+                conversationId: id,
+                type: 'write',  
+                status: 'pending',
+                description: approval.description,
+                reasoning: approval.description,
+                payload: approval.toolArgs,
+              }
+            })}\n\n`);
+            console.log('[AI Routes] Sent action event to frontend:', action.id);
+          }
+
+          sentApprovalCount = currentPendingCount;
+          
+          // Save graph state again when pausing for more approvals
+          console.log('[AI Routes] Saving graph state for resumption');
+          convRepo.saveGraphState(id, {
+            decomposedSteps: nodeOutput.decomposedSteps,
+            currentStepIndex: nodeOutput.currentStepIndex,
+            currentStepPlan: nodeOutput.currentStepPlan,
+            codebaseInsights: nodeOutput.codebaseInsights,
+            phase: nodeOutput.phase,
+            iterationCount: nodeOutput.iterationCount,
+            implementedChanges: nodeOutput.implementedChanges,
+            messages: nodeOutput.messages, // Save messages with pending tool calls
+          });
+        }
+        
+        if (nodeOutput.finalResponse) {
+          finalResponse = nodeOutput.finalResponse;
+        }
+      }
+
+      // Clear state when complete (no pending approvals)
+      if (!lastValidState?.pendingApprovals || lastValidState.pendingApprovals.length === 0) {
+        console.log('[AI Routes] Clearing graph state (task complete)');
+        convRepo.clearGraphState(id);
+      }
+
+      if (finalResponse === '') {
+        finalResponse = 'I\'ve prepared the changes above for your review.';
+      }
+
+      console.log('[AI Routes] Graph continuation completed');
+      console.log('[AI Routes] Final response length:', finalResponse.length);
+
+      // Stream the final response
+      if (finalResponse) {
+        console.log('[AI Routes] Streaming response...');
+        const words = finalResponse.split(' ');
+        for (const word of words) {
+          reply.raw.write(`data: ${JSON.stringify({ type: 'token', data: word + ' ' })}\n\n`);
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+
+        // Save assistant message
+        msgRepo.create(id, 'assistant', finalResponse);
+      } else {
+        console.warn('[AI Routes] No final response from graph!');
+        reply.raw.write(`data: ${JSON.stringify({ 
+          type: 'error', 
+          data: 'No response generated. Check server logs.' 
+        })}\n\n`);
+      }
+
+      // Send completion
+      reply.raw.write(`data: ${JSON.stringify({ type: 'complete', data: null })}\n\n`);
+      reply.raw.end();
+    } catch (error: any) {
+      console.error('[Continue] Error:', error);
+      console.error('[Continue] Error stack:', error.stack);
+      reply.raw.write(`data: ${JSON.stringify({ type: 'error', data: error.message })}\n\n`);
+      reply.raw.end();
+    }
+  };
+
+  // Register continue endpoint for both GET (EventSource) and POST
+  app.get('/api/ai/conversations/:id/continue', handleContinue);
+  app.post('/api/ai/conversations/:id/continue', handleContinue);
 
   // Reject an action 
   app.post('/api/ai/actions/:id/reject', async (req, reply) => {

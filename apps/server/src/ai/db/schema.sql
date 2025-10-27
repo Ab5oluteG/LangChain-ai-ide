@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   root_path TEXT NOT NULL,
   title TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  graph_state TEXT
 );
 
 -- Messages table
