@@ -26,11 +26,6 @@ SyntaxHighlighter.registerLanguage('js', javascript);
 SyntaxHighlighter.registerLanguage('jsx', javascript);
 SyntaxHighlighter.registerLanguage('py', python);
 
-// interface ActionApprovalProps {
-//   action: PendingAction & { description?: string; reasoning?: string };
-//   onApproved: () => void;
-//   onRejected: () => void;
-// }
 interface ActionApprovalProps {
   action: PendingAction & { description?: string; reasoning?: string };
   onApproved: () => void;
