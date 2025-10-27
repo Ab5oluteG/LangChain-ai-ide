@@ -1,6 +1,6 @@
 import { Annotation } from '@langchain/langgraph';
 
-// Define the state shape for the simplified graph
+// Define the state shape for the multi-phase graph
 export const AgentState = Annotation.Root({
   // Core conversation data
   conversationId: Annotation<string>,
@@ -29,6 +29,39 @@ export const AgentState = Annotation.Root({
   
   // Error handling
   error: Annotation<string | null>,
+
+  // 3-phase architecture fields
+  phase: Annotation<'understand' | 'plan' | 'implement'>,
+  
+  // Understanding phase output
+  context: Annotation<{
+    intent: string;
+    relevantFiles: string[];
+    understanding: string;
+    codebaseInsights: string;
+  } | null>,
+  
+  // Planning phase output
+  plan: Annotation<{
+    steps: Array<{
+      action: string;
+      files: string[];
+      description: string;
+    }>;
+    testStrategy: string;
+    dependencies: string[];
+  } | null>,
+  
+  // Implementation tracking
+  implementedChanges: Annotation<Array<{
+    file: string;
+    action: 'created' | 'modified' | 'deleted';
+    toolName: string;
+  }>>,
+  
+  // Iteration tracking
+  iterationCount: Annotation<number>,
+  maxIterations: Annotation<number>,
 });
 
 export type AgentStateType = typeof AgentState.State;

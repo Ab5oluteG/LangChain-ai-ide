@@ -1,40 +1,81 @@
 import { StateGraph, END } from '@langchain/langgraph';
 import { AgentState, type AgentStateType } from './state.js';
-import { agentNode } from './nodes/agent.js';
+import { understandNode } from './nodes/understand.js';
+import { planNode } from './nodes/plan.js';
+import { implementNode } from './nodes/implement.js';
 
-// Decision function: should continue or end?
-function shouldContinue(state: AgentStateType): string {
-  // If we have pending approvals, stop and wait
-  if (state.pendingApprovals && state.pendingApprovals.length > 0) {
+/**
+ * Route based on current phase (3-phase architecture)
+ */
+function phaseRouter(state: AgentStateType): string {
+  console.log(`[Graph] Current phase: ${state.phase}`);
+  
+  // Check for completion conditions first
+  if (state.error && state.error !== null) {
+    console.log('[Graph] Error detected, ending');
     return 'end';
   }
-
-  // If we have a final response, we're done
+  
   if (state.finalResponse && state.finalResponse !== '') {
+    console.log('[Graph] Final response set, ending');
     return 'end';
   }
   
-  // If there's an error, end
-  if (state.error) {
+  // Check for pending approvals (pause implementation)
+  if (state.pendingApprovals && state.pendingApprovals.length > 0) {
+    console.log('[Graph] Pending approvals, pausing');
     return 'end';
   }
   
-  // Otherwise continue the agent loop
-  return 'continue';
+  // Route based on phase
+  const phase = state.phase || 'understand';
+  
+  switch (phase) {
+    case 'understand':
+      return 'understandPhase';
+    case 'plan':
+      return 'planPhase';
+    case 'implement':
+      return 'implementPhase';
+    default:
+      console.warn(`[Graph] Unknown phase: ${phase}, defaulting to understand`);
+      return 'understandPhase';
+  }
 }
 
-// Build the simplified graph
+/**
+ * Flow: Understand → Plan → Implement
+ */
 export function createAgentGraph() {
   const workflow = new StateGraph(AgentState)
-    // Single agent node that handles everything
-    .addNode('agent', agentNode)
+    .addNode('understandPhase', understandNode)
+    .addNode('planPhase', planNode)
+    .addNode('implementPhase', implementNode)
     
-    // Start at agent
-    .addEdge('__start__', 'agent')
+    // Start at router which will direct to the first phase
+    .addConditionalEdges('__start__', phaseRouter, {
+      'understandPhase': 'understandPhase',
+      'planPhase': 'planPhase',
+      'implementPhase': 'implementPhase',
+      'end': END,
+    })
     
-    // Conditional: continue or end
-    .addConditionalEdges('agent', shouldContinue, {
-      'continue': 'agent',  // Loop back to agent
+    // After each phase, route to the next phase or end
+    .addConditionalEdges('understandPhase', phaseRouter, {
+      'understandPhase': 'understandPhase',
+      'planPhase': 'planPhase',
+      'implementPhase': 'implementPhase',
+      'end': END,
+    })
+    
+    .addConditionalEdges('planPhase', phaseRouter, {
+      'planPhase': 'planPhase',
+      'implementPhase': 'implementPhase',
+      'end': END,
+    })
+    
+    .addConditionalEdges('implementPhase', phaseRouter, {
+      'implementPhase': 'implementPhase',
       'end': END,
     });
 

@@ -1,7 +1,5 @@
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-//import { Light as SyntaxHighlighter } from 'react-syntax-highlighter';
-// import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/hljs';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/light';
 import { vs2015 } from 'react-syntax-highlighter/dist/esm/styles/hljs';
 import type { Message } from '../../../../../packages/shared/src/index.js';

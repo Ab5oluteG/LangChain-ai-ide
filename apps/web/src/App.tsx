@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { fsApi, rootsApi } from './api';
+import { fsApi } from './api';
 import TerminalView from './terminal';
 import CodeEditor from './components/CodeEditor';
 import FileTree from './components/FileTree.tsx';
@@ -30,16 +30,9 @@ export default function App() {
   const [currentDir, setCurrentDir] = useState<string>('');
   const [root, setRoot] = useState<string>('');
   const [recents, setRecents] = useState<string[]>(loadRecents());
-  const [suggestedRoots, setSuggestedRoots] = useState<string[]>([]);
-  const [rootInput, setRootInput] = useState('');
   const [isSetupComplete, setIsSetupComplete] = useState(false);
-  const [apiKey, setApiKey] = useState<string>('');
 
   const activeFile = openFiles.find(f => f.path === activeFilePath);
-
-  useEffect(() => {
-    rootsApi.list().then(r => setSuggestedRoots(r.roots));
-  }, []);
 
   const setActiveRoot = async (newRoot: string) => {
     const normalized = newRoot.replace(/\/+$/, '');
@@ -50,17 +43,6 @@ export default function App() {
     setActiveFilePath(null);
     setOpenFiles([]);
     refreshTree();
-  };
-
-  const tryOpenRoot = async () => {
-    const val = rootInput.trim();
-    if (!val) return;
-    try {
-      await fsApi.stat(val, '.');
-      await setActiveRoot(val);
-    } catch (e: any) {
-      alert(e?.message ?? 'Failed to open folder');
-    }
   };
 
   const refreshTree = () => setTreeVersion(v => v + 1);
@@ -210,11 +192,13 @@ export default function App() {
   }, [activeFile, root]);
 
 
-  const handleSetupComplete = (rootPath: string, key: string) => {
-    setRoot(rootPath);
-    setApiKey(key);
+  const handleSetupComplete = (rootPath: string, _key: string) => {
+    const normalized = rootPath.replace(/\/+$/, '');
+    setRoot(normalized);
     setIsSetupComplete(true);
-    //localStorage.setItem('ide_last_root', rootPath);
+    const next = [normalized, ...recents.filter(r => r !== normalized)];
+    setRecents(next);
+    saveRecents(next);
   };
 
   // If setup not complete, show setup screen

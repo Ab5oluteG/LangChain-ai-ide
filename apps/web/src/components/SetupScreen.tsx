@@ -8,10 +8,6 @@ function loadRecents(): string[] {
   try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
 }
 
-function saveRecents(list: string[]) {
-  localStorage.setItem(RECENT_KEY, JSON.stringify(Array.from(new Set(list)).slice(0, 6)));
-}
-
 interface SetupScreenProps {
   onComplete: (rootPath: string, apiKey: string) => void;
 }
@@ -20,7 +16,7 @@ export default function SetupScreen({ onComplete }: SetupScreenProps) {
   const [apiKey, setApiKey] = useState('');
   const [rootInput, setRootInput] = useState('');
   const [selectedRoot, setSelectedRoot] = useState('');
-  const [recents, setRecents] = useState<string[]>(loadRecents());
+  const [recents] = useState<string[]>(loadRecents());
   const [suggestedRoots, setSuggestedRoots] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,10 +62,7 @@ export default function SetupScreen({ onComplete }: SetupScreenProps) {
     // Save API key to localStorage
     localStorage.setItem(API_KEY_STORAGE_KEY, apiKey.trim());
 
-    // Update recents
-    const next = [selectedRoot, ...recents.filter(r => r !== selectedRoot)];
-    saveRecents(next);
-
+    // Pass to parent, which will normalize and save recents
     onComplete(selectedRoot, apiKey.trim());
   };
 

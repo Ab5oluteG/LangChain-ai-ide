@@ -122,6 +122,12 @@ export async function registerAiRoutes(app: FastifyInstance) {
       messages: [],
       finalResponse: '',
       error: null,
+      phase: 'understand',
+      context: null,
+      plan: null,
+      implementedChanges: [],
+      iterationCount: 0,
+      maxIterations: 15,
     };
   
     try {
@@ -132,11 +138,25 @@ export async function registerAiRoutes(app: FastifyInstance) {
       let finalResponse = '';
       let lastMessageCount = 0;
       let sentApprovalCount = 0;
+      let lastPhase = 'understand';
       
       for await (const event of await graph.stream(initialState)) {
         console.log('[AI Routes] Graph event:', Object.keys(event));
         
         const nodeOutput = Object.values(event)[0] as Partial<AgentStateType>;
+        
+        // Stream phase changes
+        if (nodeOutput.phase && nodeOutput.phase !== lastPhase) {
+          console.log(`[AI Routes] Phase changed: ${lastPhase} -> ${nodeOutput.phase}`);
+          lastPhase = nodeOutput.phase;
+          reply.raw.write(`data: ${JSON.stringify({
+            type: 'phase',
+            data: {
+              phase: nodeOutput.phase,
+              timestamp: Date.now(),
+            }
+          })}\n\n`);
+        }
         
         if (nodeOutput.messages) {
           const messages = nodeOutput.messages;
@@ -253,7 +273,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
     }
   });
 
-  // Get pending actions for a conversation (kept for backward compatibility, but won't be used in new system)
+  // Get pending actions for a conversation 
   app.get('/api/ai/conversations/:id/pending-actions', async (req, reply) => {
     const { id } = req.params as { id: string };
     const actions = actionRepo.findPendingByConversation(id);
@@ -294,7 +314,6 @@ export async function registerAiRoutes(app: FastifyInstance) {
       let toolName = action.payload._toolName;
       
       if (!toolName) {
-        // Fallback detection for backward compatibility
         if (action.payload.oldString !== undefined) {
           toolName = 'edit_file';
         } else if (action.payload.content !== undefined) {
@@ -371,7 +390,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
     }
   });
 
-  // Reject an action (kept for backward compatibility)
+  // Reject an action 
   app.post('/api/ai/actions/:id/reject', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as { reason?: string };

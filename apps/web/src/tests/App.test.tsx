@@ -21,6 +21,16 @@ vi.mock('../api', () => ({
     install: vi.fn(),
     run: vi.fn(),
   },
+  aiApi: {
+    createConversation: vi.fn(),
+    deleteConversation: vi.fn(),
+    getConversation: vi.fn(),
+    listConversations: vi.fn(),
+    sendMessage: vi.fn(),
+    getPendingActions: vi.fn(),
+    approveAction: vi.fn(),
+    rejectAction: vi.fn(),
+  },
 }));
 
 // Mock Monaco Editor
@@ -67,25 +77,72 @@ describe('App - Core Functionality', () => {
     ]);
   });
 
-  describe('localStorage functions', () => {
-    it('should load recents from localStorage', () => {
-      localStorage.setItem('ide_recent_roots', JSON.stringify(['/path1', '/path2']));
-      
+  // Helper function to complete setup and get to main IDE
+  const completeSetup = async (projectPath = '/home/user/project') => {
+    const apiKeyInput = screen.getByPlaceholderText('sk-...');
+    const projectInput = screen.getByPlaceholderText('/path/to/your/project');
+    const browseButton = screen.getByText('Browse');
+    
+    // Enter API key
+    await userEvent.type(apiKeyInput, 'sk-test-key-123');
+    
+    // Enter project path
+    await userEvent.type(projectInput, projectPath);
+    await userEvent.click(browseButton);
+    
+    // Wait for path validation
+    await waitFor(() => {
+      expect(screen.getByText(/Selected:/)).toBeInTheDocument();
+    });
+    
+    // Click continue
+    const continueButton = screen.getByText('Continue to IDE');
+    await userEvent.click(continueButton);
+    
+    // Wait for IDE to load
+    await waitFor(() => {
+      expect(screen.getByTestId('file-tree')).toBeInTheDocument();
+    });
+  };
+
+  describe('Setup flow integration', () => {
+    it('should show setup screen on initial load', () => {
       render(<App />);
       
-      // Verify the recents were loaded (you'd check the dropdown or state)
-      const stored = JSON.parse(localStorage.getItem('ide_recent_roots') || '[]');
-      expect(stored).toEqual(['/path1', '/path2']);
+      expect(screen.getByText('Welcome to AI IDE')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('sk-...')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('/path/to/your/project')).toBeInTheDocument();
     });
 
-    it('should save recents to localStorage', async () => {
+    it('should transition from setup to IDE after completing setup', async () => {
       render(<App />);
       
-      const input = screen.getByPlaceholderText('Path to project');
-      const openButton = screen.getByText('Open');
+      // Should start with setup screen
+      expect(screen.getByText('Welcome to AI IDE')).toBeInTheDocument();
       
-      await userEvent.type(input, '/home/user/project');
-      await userEvent.click(openButton);
+      // Complete setup
+      await completeSetup('/home/user/project');
+      
+      // Should now show IDE interface
+      expect(screen.queryByText('Welcome to AI IDE')).not.toBeInTheDocument();
+      expect(screen.getByTestId('file-tree')).toBeInTheDocument();
+      expect(screen.getByTestId('terminal')).toBeInTheDocument();
+    });
+
+    it('should save API key to localStorage during setup', async () => {
+      render(<App />);
+      
+      await completeSetup('/home/user/project');
+      
+      expect(localStorage.getItem('openai_api_key')).toBe('sk-test-key-123');
+    });
+  });
+
+  describe('localStorage functions', () => {
+    it('should save recents to localStorage after completing setup', async () => {
+      render(<App />);
+      
+      await completeSetup('/home/user/project');
       
       await waitFor(() => {
         const stored = JSON.parse(localStorage.getItem('ide_recent_roots') || '[]');
@@ -100,11 +157,7 @@ describe('App - Core Functionality', () => {
       
       render(<App />);
       
-      const input = screen.getByPlaceholderText('Path to project');
-      const openButton = screen.getByText('Open');
-      
-      await userEvent.type(input, '/new/path');
-      await userEvent.click(openButton);
+      await completeSetup('/new/path');
       
       await waitFor(() => {
         const stored = JSON.parse(localStorage.getItem('ide_recent_roots') || '[]');
@@ -118,11 +171,7 @@ describe('App - Core Functionality', () => {
       
       render(<App />);
       
-      const input = screen.getByPlaceholderText('Path to project');
-      const openButton = screen.getByText('Open');
-      
-      await userEvent.type(input, '/path1');
-      await userEvent.click(openButton);
+      await completeSetup('/path1');
       
       await waitFor(() => {
         const stored = JSON.parse(localStorage.getItem('ide_recent_roots') || '[]');
@@ -137,15 +186,7 @@ describe('App - Core Functionality', () => {
       vi.mocked(api.fsApi.read).mockResolvedValue({ content: 'Hello World' });
       
       render(<App />);
-      
-      // Setup root first
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project');
-      await userEvent.click(screen.getByText('Open'));
-      
-      await waitFor(() => {
-        expect(screen.getByTestId('file-tree')).toBeInTheDocument();
-      });
+      await completeSetup('/home/user/project');
       
       // Open file
       const fileButton = screen.getByText('test.txt');
@@ -160,13 +201,7 @@ describe('App - Core Functionality', () => {
       vi.mocked(api.fsApi.read).mockResolvedValue({ content: 'Content' });
       
       render(<App />);
-      
-      // Setup and open file
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project');
-      await userEvent.click(screen.getByText('Open'));
-      
-      await waitFor(() => screen.getByTestId('file-tree'));
+      await completeSetup('/home/user/project');
       
       const fileButton = screen.getByText('test.txt');
       await userEvent.click(fileButton);
@@ -183,13 +218,7 @@ describe('App - Core Functionality', () => {
       vi.mocked(api.fsApi.write).mockResolvedValue({ ok: true });
       
       render(<App />);
-      
-      // Setup and open file
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project');
-      await userEvent.click(screen.getByText('Open'));
-      
-      await waitFor(() => screen.getByTestId('file-tree'));
+      await completeSetup('/home/user/project');
       
       await userEvent.click(screen.getByText('test.txt'));
       
@@ -218,15 +247,9 @@ describe('App - Core Functionality', () => {
       vi.mocked(api.fsApi.read).mockResolvedValue({ content: 'Original' });
       
       render(<App />);
+      await completeSetup('/home/user/project');
       
-      // Setup and open file
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project');
-      await userEvent.click(screen.getByText('Open'));
-      
-      await waitFor(() => screen.getByTestId('file-tree'));
       await userEvent.click(screen.getByText('test.txt'));
-      
       await waitFor(() => screen.getByTestId('monaco-editor'));
       
       // Initially not dirty
@@ -246,13 +269,8 @@ describe('App - Core Functionality', () => {
       vi.mocked(api.fsApi.write).mockResolvedValue({ ok: true });
       
       render(<App />);
+      await completeSetup('/home/user/project');
       
-      // Setup, open, edit, save
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project');
-      await userEvent.click(screen.getByText('Open'));
-      
-      await waitFor(() => screen.getByTestId('file-tree'));
       await userEvent.click(screen.getByText('test.txt'));
       await waitFor(() => screen.getByTestId('monaco-editor'));
       
@@ -276,13 +294,8 @@ describe('App - Core Functionality', () => {
       const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
       
       render(<App />);
+      await completeSetup('/home/user/project');
       
-      // Setup, open, save
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project');
-      await userEvent.click(screen.getByText('Open'));
-      
-      await waitFor(() => screen.getByTestId('file-tree'));
       await userEvent.click(screen.getByText('test.txt'));
       await waitFor(() => screen.getByTestId('monaco-editor'));
       
@@ -300,9 +313,7 @@ describe('App - Core Functionality', () => {
     it('should normalize root path by removing trailing slash', async () => {
       render(<App />);
       
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project/');
-      await userEvent.click(screen.getByText('Open'));
+      await completeSetup('/home/user/project/');
       
       await waitFor(() => {
         const stored = JSON.parse(localStorage.getItem('ide_recent_roots') || '[]');
@@ -310,47 +321,23 @@ describe('App - Core Functionality', () => {
       });
     });
 
-    it('should clear open files when changing root', async () => {
-      vi.mocked(api.fsApi.read).mockResolvedValue({ content: 'Content' });
+    it('should show error when invalid root path is provided', async () => {
+      vi.mocked(api.fsApi.stat).mockRejectedValueOnce(new Error('Path does not exist'));
       
       render(<App />);
       
-      // Open first root and file
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/home/user/project1');
-      await userEvent.click(screen.getByText('Open'));
+      const apiKeyInput = screen.getByPlaceholderText('sk-...');
+      const projectInput = screen.getByPlaceholderText('/path/to/your/project');
+      const browseButton = screen.getByText('Browse');
       
-      await waitFor(() => screen.getByTestId('file-tree'));
-      await userEvent.click(screen.getByText('test.txt'));
-      await waitFor(() => screen.getByTestId('monaco-editor'));
+      await userEvent.type(apiKeyInput, 'sk-test-key');
+      await userEvent.type(projectInput, '/invalid/path');
+      await userEvent.click(browseButton);
       
-      // Change root
-      await userEvent.clear(input);
-      await userEvent.type(input, '/home/user/project2');
-      await userEvent.click(screen.getByText('Open'));
-      
-      // Editor should be gone
+      // Error should be displayed
       await waitFor(() => {
-        expect(screen.queryByTestId('monaco-editor')).not.toBeInTheDocument();
+        expect(screen.getByText(/Path does not exist/)).toBeInTheDocument();
       });
-    });
-
-    it('should show error alert when root cannot be opened', async () => {
-      vi.mocked(api.fsApi.stat).mockRejectedValue(new Error('Path does not exist'));
-      
-      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
-      
-      render(<App />);
-      
-      const input = screen.getByPlaceholderText('Path to project');
-      await userEvent.type(input, '/invalid/path');
-      await userEvent.click(screen.getByText('Open'));
-      
-      await waitFor(() => {
-        expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('Path does not exist'));
-      });
-      
-      alertSpy.mockRestore();
     });
   });
 });

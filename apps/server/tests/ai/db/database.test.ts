@@ -132,5 +132,117 @@ describe('Database Layer', () => {
       expect(updated?.status).toBe('approved');
       expect(updated?.result).toEqual({ exitCode: 0 });
     });
+
+    it('should find action by id', () => {
+      const convRepo = new ConversationRepository();
+      const actionRepo = new PendingActionRepository();
+      
+      const conv = convRepo.create('/test/find-id', 'Find ID Test');
+      const action = actionRepo.create(conv.id, 'install', { 
+        packageManager: 'npm',
+        packages: ['express']
+      });
+
+      const found = actionRepo.findById(action.id);
+      expect(found).toBeDefined();
+      expect(found?.id).toBe(action.id);
+      expect(found?.type).toBe('install');
+      expect(found?.payload.packageManager).toBe('npm');
+    });
+
+    it('should return null for non-existent action', () => {
+      const actionRepo = new PendingActionRepository();
+      const found = actionRepo.findById('non-existent-id');
+
+      expect(found).toBeNull();
+    });
+
+    it('should not return approved/rejected actions as pending', () => {
+      const convRepo = new ConversationRepository();
+      const actionRepo = new PendingActionRepository();
+      
+      const conv = convRepo.create('/test/status-filter', 'Status Filter Test');
+      const action1 = actionRepo.create(conv.id, 'write', { path: 'file1.ts', content: 'x' });
+      const action2 = actionRepo.create(conv.id, 'write', { path: 'file2.ts', content: 'y' });
+      
+      // Approve one action
+      actionRepo.updateStatus(action1.id, 'approved');
+
+      const pending = actionRepo.findPendingByConversation(conv.id);
+      expect(pending.length).toBe(1);
+      expect(pending[0].id).toBe(action2.id);
+    });
+  });
+
+  describe('ConversationRepository - Additional Tests', () => {
+    it('should delete a conversation', () => {
+      const convRepo = new ConversationRepository();
+      const conv = convRepo.create('/test/delete', 'Delete Test');
+
+      convRepo.delete(conv.id);
+
+      const found = convRepo.findById(conv.id);
+      expect(found).toBeNull();
+    });
+
+    it('should touch conversation to update timestamp', () => {
+      const convRepo = new ConversationRepository();
+      const conv = convRepo.create('/test/touch', 'Touch Test');
+      
+      const initialTimestamp = conv.updatedAt;
+      
+      // Wait a bit to ensure timestamp changes
+      setTimeout(() => {
+        convRepo.touch(conv.id);
+        
+        const updated = convRepo.findById(conv.id);
+        expect(updated?.updatedAt).toBeGreaterThan(initialTimestamp);
+      }, 10);
+    });
+
+    it('should return null for non-existent conversation', () => {
+      const convRepo = new ConversationRepository();
+      const found = convRepo.findById('non-existent-id');
+
+      expect(found).toBeNull();
+    });
+
+    it('should return empty array for root path with no conversations', () => {
+      const convRepo = new ConversationRepository();
+      const conversations = convRepo.findByRootPath('/test/empty-path-' + Date.now());
+
+      expect(conversations).toEqual([]);
+    });
+  });
+
+  describe('MessageRepository - Additional Tests', () => {
+    it('should return empty array for conversation with no messages', () => {
+      const convRepo = new ConversationRepository();
+      const msgRepo = new MessageRepository();
+      
+      const conv = convRepo.create('/test/no-msgs', 'No Messages Test');
+      const messages = msgRepo.findByConversation(conv.id);
+
+      expect(messages).toEqual([]);
+    });
+
+    it('should order messages by creation time', () => {
+      const convRepo = new ConversationRepository();
+      const msgRepo = new MessageRepository();
+      
+      const conv = convRepo.create('/test/order', 'Order Test');
+      
+      const msg1 = msgRepo.create(conv.id, 'user', 'First');
+      const msg2 = msgRepo.create(conv.id, 'assistant', 'Second');
+      const msg3 = msgRepo.create(conv.id, 'user', 'Third');
+
+      const messages = msgRepo.findByConversation(conv.id);
+      
+      expect(messages[0].content).toBe('First');
+      expect(messages[1].content).toBe('Second');
+      expect(messages[2].content).toBe('Third');
+      expect(messages[0].createdAt).toBeLessThanOrEqual(messages[1].createdAt);
+      expect(messages[1].createdAt).toBeLessThanOrEqual(messages[2].createdAt);
+    });
   });
 });
