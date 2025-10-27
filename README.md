@@ -151,7 +151,7 @@ pnpm -C apps/web test
 ```
 
 ## Known Limitations
-- Agent can only really handle 1 task at a time. 
+- Agent can only really handle 1 task at a time. (Attempts were made to improve the graph to handle more complex tasks but I was unable to do so in the time permitted. Incomplete code is visible in the improve_graph branch)
 - Mainly support for python and js/ts
 - File size limit of 50KB per file for reading
 - Semantic search requires building embeddings (first search is slow)
