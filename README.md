@@ -14,7 +14,7 @@ The AI agent is built using **LangGraph**, implementing a simplified agentic loo
 
 ### Agent Architecture
 
-```mermaid
+```
     A[User Message] --> B[Agent Node]
     B --> C{Should Continue?}
     C -->|Pending Approvals| D[End - Wait for User]
