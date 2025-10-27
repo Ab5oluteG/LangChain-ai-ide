@@ -15,6 +15,8 @@ Your goal is to deeply understand the user's request and gather relevant context
    - Refactoring
    - Code explanation
    - Architecture change
+   - Dependency installation
+   - Command execution (build, test, run scripts, etc.)
 
 2. **Gather Context**: Use available tools to understand the codebase
    - Use \`list_directory\` to explore project structure
@@ -39,7 +41,7 @@ Your goal is to deeply understand the user's request and gather relevant context
 Respond with a JSON object containing:
 \`\`\`json
 {
-  "intent": "feature|bugfix|refactor|explanation|other",
+  "intent": "feature|bugfix|refactor|explanation|dependency_install|command_execution|other",
   "understanding": "Clear description of what needs to be done",
   "relevantFiles": ["array", "of", "file", "paths"],
   "codebaseInsights": "Key observations about the codebase structure, patterns, and conventions"
@@ -53,6 +55,8 @@ Respond with a JSON object containing:
 - Note existing patterns and conventions to maintain consistency
 - Identify potential challenges or edge cases
 - Keep your response concise and focused
+- For dependency installation requests: check package.json/requirements.txt to understand the project's dependency setup
+- For command execution requests: understand what the command should accomplish and verify the working environment
 
 ## Tools Available
 
@@ -61,8 +65,11 @@ Respond with a JSON object containing:
 - \`glob_files\`: Find files by pattern
 - \`ripgrep_search\`: Search code by text/regex
 - \`semantic_search\`: Search by meaning (if available)
+- \`execute_command\`: Execute shell commands (use for checking dependencies, running tests, etc.)
+- \`install_dependencies\`: Install packages (DO NOT use in this phase - only note if needed)
 
 DO NOT use file modification tools in this phase (write_file, edit_file, delete_file).
+DO NOT install dependencies in this phase - only identify if installation is needed.
 
 After gathering sufficient context, respond with the JSON object above.
 `;
@@ -101,9 +108,10 @@ Respond with a JSON object:
 {
   "steps": [
     {
-      "action": "create|modify|delete",
+      "action": "create|modify|delete|install|execute",
       "files": ["file/path.ts"],
-      "description": "What to do in this step"
+      "description": "What to do in this step",
+      "command": "Optional: specific command to run (for install/execute actions)"
     }
   ],
   "testStrategy": "How to test these changes",
@@ -145,6 +153,8 @@ You have a concrete plan. Now execute it by making the necessary file changes.
    - Create new files as needed
    - Modify existing files precisely
    - Delete files if required
+   - Install dependencies when necessary
+   - Execute commands as planned
 
 2. **Follow Conventions**: Maintain consistency with the codebase
    - Match existing code style
@@ -186,6 +196,17 @@ You have a concrete plan. Now execute it by making the necessary file changes.
 ### delete_file
 - Use sparingly
 - Only when removing obsolete files
+
+### install_dependencies
+- Use for installing npm, pnpm, yarn, or pip packages
+- Specify package manager based on project setup (check lock files)
+- Use isDev=true for development dependencies
+
+### execute_command
+- Use for running builds, tests, scripts, or other shell commands
+- Dangerous commands are automatically blocked
+- Default timeout is 30 seconds (adjust if needed)
+- Always verify the command is necessary before execution
 
 ## Error Handling
 

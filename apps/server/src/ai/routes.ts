@@ -8,6 +8,25 @@ const convRepo = new ConversationRepository();
 const msgRepo = new MessageRepository();
 const actionRepo = new PendingActionRepository();
 
+function getLanguageFromPath(filePath: string): string {
+  const ext = filePath?.split('.').pop()?.toLowerCase();
+  const langMap: Record<string, string> = {
+    'js': 'javascript',
+    'jsx': 'javascript',
+    'ts': 'typescript',
+    'tsx': 'typescript',
+    'py': 'python',
+    'java': 'java',
+    'cpp': 'cpp',
+    'c': 'c',
+    'css': 'css',
+    'html': 'html',
+    'json': 'json',
+    'md': 'markdown',
+  };
+  return langMap[ext || ''] || 'text';
+}
+
 export async function registerAiRoutes(app: FastifyInstance) {
   // Create a new conversation
   app.post('/api/ai/conversations', async (req, reply) => {
@@ -211,6 +230,39 @@ export async function registerAiRoutes(app: FastifyInstance) {
                 _toolName: approval.toolName  // Store toolName in payload with _ prefix
               }
             );
+
+            
+          // reply.raw.write(`data: ${JSON.stringify({
+          //   type: 'action',
+          //   data: {
+          //     id: action.id,
+          //     conversationId: id,
+          //     type: 'write',  
+          //     status: 'pending',
+          //     description: approval.description,
+          //     reasoning: approval.description,
+          //     payload: approval.toolArgs,
+          //   }
+          // })}\n\n`);
+          // console.log('[AI Routes] Sent action event to frontend:', action.id);
+          // Create a message with the action details for persistence
+          const actionMessage = `### Proposed Change: ${approval.description}\n\n`;
+          let detailedMessage = actionMessage;
+          
+          if (approval.toolArgs.filePath) {
+            detailedMessage += `**File:** \`${approval.toolArgs.filePath}\`\n\n`;
+            
+            if (approval.toolArgs.oldString && approval.toolArgs.newString) {
+              detailedMessage += `**Before:**\n\`\`\`${getLanguageFromPath(approval.toolArgs.filePath)}\n${approval.toolArgs.oldString}\n\`\`\`\n\n`;
+              detailedMessage += `**After:**\n\`\`\`${getLanguageFromPath(approval.toolArgs.filePath)}\n${approval.toolArgs.newString}\n\`\`\``;
+            } else if (approval.toolArgs.content) {
+              detailedMessage += `\`\`\`${getLanguageFromPath(approval.toolArgs.filePath)}\n${approval.toolArgs.content}\n\`\`\``;
+            }
+          }
+          
+          // Save as assistant message so it persists
+          msgRepo.create(id, 'assistant', detailedMessage);
+          
           reply.raw.write(`data: ${JSON.stringify({
             type: 'action',
             data: {
@@ -227,7 +279,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
         }
 
           sentApprovalCount = currentPendingCount;
-          finalResponse = 'I\'ve prepared file modifications for your review. Please approve or reject them.';
+          //finalResponse = 'I\'ve prepared file modifications for your review. Please approve or reject them.';
         }
         
         if (nodeOutput.finalResponse) {
@@ -236,7 +288,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
       }
 
       if (finalResponse === '') {
-        finalResponse = 'Please review and approve the proposed changes.';
+        finalResponse = 'I\'ve prepared the changes above for your review.';
       }
 
       console.log('[AI Routes] Graph completed');
