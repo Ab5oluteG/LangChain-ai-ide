@@ -253,7 +253,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
     }
   });
 
-  // Get pending actions for a conversation (kept for backward compatibility, but won't be used in new system)
+  // Get pending actions for a conversation 
   app.get('/api/ai/conversations/:id/pending-actions', async (req, reply) => {
     const { id } = req.params as { id: string };
     const actions = actionRepo.findPendingByConversation(id);
@@ -371,7 +371,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
     }
   });
 
-  // Reject an action (kept for backward compatibility)
+  // Reject an action 
   app.post('/api/ai/actions/:id/reject', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as { reason?: string };

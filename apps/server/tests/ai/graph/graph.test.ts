@@ -17,14 +17,18 @@ describe('Agent Graph', () => {
       userMessage: 'What is TypeScript?',
       chatHistory: [],
       openFiles: [],
-      proposedActions: [],
-      guardrailIssues: [],
-      isSafe: true,
+      messages: [],
+      pendingApprovals: [],
+      finalResponse: '',
+      error: null,
     };
 
     const result = await graph.invoke(initialState);
     
     expect(result.finalResponse).toBeDefined();
-    expect(result.intent).toBeDefined();
+    expect(result.finalResponse).not.toBe('');
+    expect(result.error).toBeNull();
+    expect(result.messages).toBeDefined();
+    expect(Array.isArray(result.messages)).toBe(true);
   }, 30000);
 });

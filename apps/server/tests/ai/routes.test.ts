@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { FastifyInstance } from 'fastify';
-import { registerAiRoutes } from '../../src/ai/routes.ts';
-import { getDatabase, closeDatabase } from '../../src/ai/db/database.ts';
+import { registerAiRoutes } from '../../src/ai/routes.js';
+import { getDatabase, closeDatabase } from '../../src/ai/db/database.js';
 
 describe('AI Routes', () => {
   let app: FastifyInstance;

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { generateEmbedding, semanticSearch } from '../../../src/ai/utils/embeddings.ts';
-import { EmbeddingRepository } from '../../../src/ai/db/repositories.ts';
-import { getDatabase, closeDatabase } from '../../../src/ai/db/database.ts';
+import { generateEmbedding, generateEmbeddings, semanticSearch } from '../../../src/ai/utils/embeddings.js';
+import { EmbeddingRepository } from '../../../src/ai/db/repositories.js';
+import { getDatabase, closeDatabase } from '../../../src/ai/db/database.js';
 
 describe('Embeddings Utils', () => {
   beforeAll(() => {
@@ -17,7 +17,41 @@ describe('Embeddings Utils', () => {
 
     expect(embedding).toBeInstanceOf(Float32Array);
     expect(embedding.length).toBeGreaterThan(0);
-    expect(embedding.length).toBe(1536); // text-embedding-3-small dimension
+    expect(embedding.length).toBe(1536); // text-embedding-ada-002 dimension
+  }, 30000);
+
+  it('should generate multiple embeddings at once', async () => {
+    const texts = [
+      'First test text',
+      'Second test text',
+      'Third test text'
+    ];
+    
+    const embeddings = await generateEmbeddings(texts);
+
+    expect(Array.isArray(embeddings)).toBe(true);
+    expect(embeddings.length).toBe(3);
+    
+    embeddings.forEach(embedding => {
+      expect(embedding).toBeInstanceOf(Float32Array);
+      expect(embedding.length).toBe(1536);
+    });
+  }, 30000);
+
+  it('should generate different embeddings for different texts', async () => {
+    const embedding1 = await generateEmbedding('Hello world');
+    const embedding2 = await generateEmbedding('Goodbye world');
+
+    // Embeddings should be different
+    let isDifferent = false;
+    for (let i = 0; i < Math.min(10, embedding1.length); i++) {
+      if (Math.abs(embedding1[i] - embedding2[i]) > 0.0001) {
+        isDifferent = true;
+        break;
+      }
+    }
+    
+    expect(isDifferent).toBe(true);
   }, 30000);
 
   it('should perform semantic search', async () => {
